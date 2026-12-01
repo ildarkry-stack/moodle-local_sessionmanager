@@ -10,12 +10,13 @@ namespace local_sessionmanager;
 use DateTimeZone;
 use advanced_testcase;
 use moodle_exception;
+use PHPUnit\Framework\Attributes\CoversClass;
 
 /**
  * Exercises native quiz overrides against Moodle data.
  *
- * @covers \local_sessionmanager\schedule
  */
+#[CoversClass(schedule::class)]
 final class schedule_test extends advanced_testcase {
     /** Prepare two independent cohorts synchronised into each selected course. */
     private function fixture(int $coursecount = 1): array {
@@ -160,7 +161,7 @@ final class schedule_test extends advanced_testcase {
             $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$courseid][1]->id]);
         }
         $this->assertSame($spec[1], array_keys(schedule::course_issues(...$spec)));
-        $this->assertFalse($DB->record_exists('quiz_overrides'));
+        $this->assertFalse($DB->record_exists('quiz_overrides', []));
     }
 
     public function test_membership_overlap_blocks_entire_plan(): void {
@@ -197,6 +198,7 @@ final class schedule_test extends advanced_testcase {
         $category = $questiongenerator->create_question_category(['contextid' => $context->id]);
         $question = $questiongenerator->create_question('truefalse', null, ['category' => $category->id]);
         quiz_add_quiz_question($question->id, $quiz);
+        \mod_quiz\quiz_settings::create($quiz->id)->get_grade_calculator()->recompute_quiz_sumgrades();
         $attempt = $this->getDataGenerator()->get_plugin_generator('mod_quiz')->create_attempt($quiz->id, $students[0]->id);
         try {
             schedule::apply($spec, $preview, 'UTC');
@@ -204,7 +206,7 @@ final class schedule_test extends advanced_testcase {
         } catch (moodle_exception $e) {
             $this->assertSame('openattempts', $e->errorcode);
         }
-        $this->assertFalse($DB->record_exists('quiz_overrides'));
+        $this->assertFalse($DB->record_exists('quiz_overrides', []));
         $this->assertEquals($attempt->timecheckstate, $DB->get_field('quiz_attempts', 'timecheckstate', ['id' => $attempt->id]));
     }
 
