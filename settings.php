@@ -20,4 +20,10 @@ if ($hassiteconfig) {
         new moodle_url('/local/sessionmanager/statistics.php'),
         'moodle/site:config'
     ));
+    $ADMIN->add('localplugins', new admin_externalpage(
+        'local_sessionmanager_queue',
+        get_string('queue_title', 'local_sessionmanager'),
+        new moodle_url('/local/sessionmanager/queue.php'),
+        'moodle/site:config'
+    ));
 }

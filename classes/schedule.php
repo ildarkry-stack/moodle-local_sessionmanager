@@ -311,70 +311,76 @@ final class schedule {
 
     /** Revalidate a confirmed plan under a Moodle lock and save one atomic batch. */
     public static function apply(array $spec, array $preview, string $timezone): int {
+        return self::with_write_lock(fn() => self::apply_confirmed($spec, $preview, $timezone, 0));
+    }
+
+    /** Revalidate and apply one confirmed part while the caller holds the write lock and transaction. */
+    public static function apply_confirmed(array $spec, array $preview, string $timezone, int $batchid): int {
         global $DB;
-        return self::write(function () use ($DB, $spec, $preview, $timezone): int {
-            $plan = self::plan(...$spec);
-            if ($plan !== $preview) {
-                throw new moodle_exception('stale', self::COMPONENT);
+
+        $plan = self::plan(...$spec);
+        if ($plan !== $preview) {
+            throw new moodle_exception('stale', self::COMPONENT);
+        }
+        foreach ($plan as $row) {
+            if ($row['oldopen'] === $row['open'] && $row['oldclose'] === $row['close']) {
+                continue;
             }
-            $batchid = 0;
-            foreach ($plan as $row) {
-                if ($row['oldopen'] === $row['open'] && $row['oldclose'] === $row['close']) {
-                    continue;
-                }
-                if (!$batchid) {
-                    $batchid = $DB->insert_record(self::BATCH, [
-                        'timezone' => $timezone,
-                        'timecreated' => time(),
-                        'timerolledback' => 0,
-                    ]);
-                }
-                $settings = self::settings($row['quizid']);
-                $quiz = $settings->get_quiz();
-                if ((int) $quiz->timeopen !== $row['baseopen'] || (int) $quiz->timeclose !== $row['baseclose']) {
-                    throw new moodle_exception('stale', self::COMPONENT);
-                }
-                $manager = $settings->get_override_manager();
-                $data = ['groupid' => $row['groupid'], 'timeopen' => $row['open'], 'timeclose' => $row['close']];
-                if ($row['overrideid']) {
-                    $data['id'] = $row['overrideid'];
-                    $current = $DB->get_record('quiz_overrides', ['id' => $data['id']], '*', MUST_EXIST);
-                    if (self::fingerprint($current) !== $row['current']) {
-                        throw new moodle_exception('stale', self::COMPONENT);
-                    }
-                }
-                $id = $manager->save_override($data);
-                $saved = $DB->get_record('quiz_overrides', ['id' => $id], '*', MUST_EXIST);
-                if ((int) $saved->timeopen !== $row['open'] || (int) $saved->timeclose !== $row['close']) {
-                    throw new moodle_exception('stale', self::COMPONENT);
-                }
-                $DB->insert_record(self::CHANGE, [
-                    'batchid' => $batchid,
-                    'overrideid' => $id,
-                    'cohortid' => $row['cohortid'],
-                    'courseid' => $row['courseid'],
-                    'quizid' => $row['quizid'],
-                    'stage' => $row['stage'],
-                    'groupid' => $row['groupid'],
-                    'oldopen' => $row['oldopen'],
-                    'oldclose' => $row['oldclose'],
-                    'newopen' => $row['open'],
-                    'newclose' => $row['close'],
-                    'fingerprint' => self::fingerprint($saved),
+            if (!$batchid) {
+                $batchid = $DB->insert_record(self::BATCH, [
+                    'timezone' => $timezone,
+                    'timecreated' => time(),
+                    'timerolledback' => 0,
                 ]);
             }
-            return $batchid;
-        });
+            $settings = self::settings($row['quizid']);
+            $quiz = $settings->get_quiz();
+            if ((int) $quiz->timeopen !== $row['baseopen'] || (int) $quiz->timeclose !== $row['baseclose']) {
+                throw new moodle_exception('stale', self::COMPONENT);
+            }
+            $manager = $settings->get_override_manager();
+            $data = ['groupid' => $row['groupid'], 'timeopen' => $row['open'], 'timeclose' => $row['close']];
+            if ($row['overrideid']) {
+                $data['id'] = $row['overrideid'];
+                $current = $DB->get_record('quiz_overrides', ['id' => $data['id']], '*', MUST_EXIST);
+                if (self::fingerprint($current) !== $row['current']) {
+                    throw new moodle_exception('stale', self::COMPONENT);
+                }
+            }
+            $id = $manager->save_override($data);
+            $saved = $DB->get_record('quiz_overrides', ['id' => $id], '*', MUST_EXIST);
+            if ((int) $saved->timeopen !== $row['open'] || (int) $saved->timeclose !== $row['close']) {
+                throw new moodle_exception('stale', self::COMPONENT);
+            }
+            $DB->insert_record(self::CHANGE, [
+                'batchid' => $batchid,
+                'overrideid' => $id,
+                'cohortid' => $row['cohortid'],
+                'courseid' => $row['courseid'],
+                'quizid' => $row['quizid'],
+                'stage' => $row['stage'],
+                'groupid' => $row['groupid'],
+                'oldopen' => $row['oldopen'],
+                'oldclose' => $row['oldclose'],
+                'newopen' => $row['open'],
+                'newclose' => $row['close'],
+                'fingerprint' => self::fingerprint($saved),
+            ]);
+        }
+        return $batchid;
     }
 
     /** Undo the whole batch only if all of its entries are still current. */
     public static function rollback(int $batchid): void {
         global $DB;
-        self::write(function () use ($DB, $batchid): void {
+        self::with_write_lock(function () use ($DB, $batchid): void {
             require_capability('moodle/site:config', \context_system::instance());
             $batch = $DB->get_record(self::BATCH, ['id' => $batchid], '*', MUST_EXIST);
             if ($batch->timerolledback) {
                 return;
+            }
+            if ($DB->record_exists(apply_queue::JOB, ['batchid' => $batchid, 'status' => apply_queue::WAITING])) {
+                throw new moodle_exception('queue_rollback_busy', self::COMPONENT);
             }
             $changes = $DB->get_records(self::CHANGE, ['batchid' => $batchid], 'id DESC');
             foreach ($changes as $change) {
@@ -421,7 +427,7 @@ final class schedule {
     }
 
     /** Serialize plugin writes. Core Moodle screens and sync jobs do not share this lock. */
-    private static function write(callable $work): mixed {
+    public static function with_write_lock(callable $work): mixed {
         global $DB;
         $factory = \core\lock\lock_config::get_lock_factory(self::COMPONENT);
         $lock = $factory->get_lock('schedules', 5);

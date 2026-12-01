@@ -122,6 +122,76 @@ final class schedule_test extends advanced_testcase {
         $sink->close();
     }
 
+    public function test_cron_queue_preserves_one_journal_across_courses(): void {
+        global $DB;
+        [$spec] = $this->fixture(2);
+        $id = apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+        $this->assertSame(2, $DB->count_records(apply_queue::PART, ['jobid' => $id]));
+        $this->assertTrue(apply_queue::process_next());
+        $job = $DB->get_record(apply_queue::JOB, ['id' => $id], '*', MUST_EXIST);
+        $batchid = (int) $job->batchid;
+        $this->assertSame(1, (int) $job->completed);
+        $this->assertSame(6, $DB->count_records(schedule::CHANGE, ['batchid' => $batchid]));
+        try {
+            schedule::rollback($batchid);
+            $this->fail('A running package could be rolled back.');
+        } catch (\moodle_exception $e) {
+            $this->assertSame('queue_rollback_busy', $e->errorcode);
+        }
+        $task = \core\task\manager::get_scheduled_task(\local_sessionmanager\task\apply_schedules::class);
+        $this->assertInstanceOf(\local_sessionmanager\task\apply_schedules::class, $task);
+        $task->execute();
+        $job = $DB->get_record(apply_queue::JOB, ['id' => $id], '*', MUST_EXIST);
+        $this->assertSame(apply_queue::COMPLETE, $job->status);
+        $this->assertSame(2, (int) $job->completed);
+        $this->assertSame(0, (int) $job->requester);
+        $this->assertSame($batchid, (int) $job->batchid);
+        $this->assertSame(12, $DB->count_records(schedule::CHANGE, ['batchid' => $batchid]));
+        $this->assertFalse(apply_queue::process_next());
+        schedule::rollback($batchid);
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+    }
+
+    public function test_queue_stops_after_conflict_and_keeps_completed_course_rollbackable(): void {
+        global $DB;
+        [$spec, , $quizzes] = $this->fixture(2);
+        $id = apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
+        $this->assertTrue(apply_queue::process_next());
+        $lastcourse = $spec[1][1];
+        $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$lastcourse][1]->id]);
+        $this->assertTrue(apply_queue::process_next());
+        $job = $DB->get_record(apply_queue::JOB, ['id' => $id], '*', MUST_EXIST);
+        $this->assertSame(apply_queue::FAILED, $job->status);
+        $this->assertSame(1, (int) $job->completed);
+        $this->assertSame($lastcourse, (int) $job->errorcourse);
+        $this->assertSame(0, $DB->count_records(apply_queue::PART, ['jobid' => $id]));
+        $this->assertSame(6, $DB->count_records('quiz_overrides'));
+        schedule::rollback((int) $job->batchid);
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+    }
+
+    public function test_cancelling_queue_discards_pending_parts(): void {
+        global $DB;
+        [$spec] = $this->fixture();
+        $id = apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
+        apply_queue::cancel($id);
+        $this->assertSame(apply_queue::CANCELLED, $DB->get_field(apply_queue::JOB, 'status', ['id' => $id]));
+        $this->assertSame(0, $DB->count_records(apply_queue::PART, ['jobid' => $id]));
+        $this->assertFalse(apply_queue::process_next());
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+    }
+
+    public function test_queue_refuses_to_run_after_requester_loses_permission(): void {
+        global $DB;
+        [$spec, , , $students] = $this->fixture();
+        $id = apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
+        $DB->set_field(apply_queue::JOB, 'requester', $students[0]->id, ['id' => $id]);
+        $this->assertTrue(apply_queue::process_next());
+        $this->assertSame(apply_queue::FAILED, $DB->get_field(apply_queue::JOB, 'status', ['id' => $id]));
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+    }
+
     public function test_ambiguous_names_require_manual_mapping(): void {
         global $DB;
         [$spec, , $quizzes] = $this->fixture();

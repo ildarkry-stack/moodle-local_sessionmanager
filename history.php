@@ -9,6 +9,7 @@ require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
 use local_sessionmanager\schedule;
+use local_sessionmanager\apply_queue;
 
 admin_externalpage_setup('local_sessionmanager');
 $index = new moodle_url('/local/sessionmanager/index.php');
@@ -85,7 +86,11 @@ if ($batch) {
     $table->data = array_map(static fn(array $row) => array_map('s', $row), $changerows);
     echo html_writer::link(new moodle_url($url, ['batch' => $id, 'download' => 1, 'sesskey' => sesskey()]), $t('downloadcsv'));
     echo html_writer::div(html_writer::table($table), 'table-responsive');
-    if (!$batch->timerolledback) {
+    $activejob = $DB->get_field(apply_queue::JOB, 'id', ['batchid' => $id, 'status' => apply_queue::WAITING]);
+    if ($activejob) {
+        echo html_writer::tag('p', $t('queue_rollback_busy'));
+        echo html_writer::link(new moodle_url('/local/sessionmanager/queue.php', ['job' => $activejob]), $t('queue_title'));
+    } else if (!$batch->timerolledback) {
         echo html_writer::tag('p', $t('rollbacknote'));
         echo $OUTPUT->single_button(new moodle_url($url, ['batch' => $id, 'rollback' => 1]), $t('rollback'), 'post');
     }

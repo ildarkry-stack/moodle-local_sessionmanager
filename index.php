@@ -9,6 +9,7 @@ require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
 use local_sessionmanager\schedule;
+use local_sessionmanager\apply_queue;
 use local_sessionmanager\cohort_preset;
 use local_sessionmanager\cohort_picker;
 use local_sessionmanager\csv_import;
@@ -97,11 +98,8 @@ if ($action && data_submitted()) {
             [$categoryid, $subcategories, $activepreset] = ($saved['scope'] ?? []) + [0, false, 0];
             $zone = new DateTimeZone($saved['timezone']);
             $restore = $saved['spec'][3];
-            $batch = schedule::apply($saved['spec'], $saved['rows'], $saved['timezone']);
-            if ($batch) {
-                redirect(new moodle_url($logurl, ['batch' => $batch]), $t('applied'));
-            }
-            redirect($url, $t('nochanges'));
+            $jobid = apply_queue::enqueue($saved['spec'], $saved['rows'], $saved['timezone']);
+            redirect(new moodle_url('/local/sessionmanager/queue.php', ['job' => $jobid]), $t('queue_submitted'));
         }
         if ($action === 'preview') {
             unset($SESSION->local_sessionmanager_preview);
@@ -302,6 +300,7 @@ $multiplepicker = static function (string $kind, string $label, string $placehol
 echo $OUTPUT->header();
 echo $OUTPUT->heading($t('pluginname'));
 echo html_writer::link($logurl, $t('history'));
+echo ' · ' . html_writer::link(new moodle_url('/local/sessionmanager/queue.php'), $t('queue_title'));
 echo ' · ' . html_writer::link(new moodle_url('/local/sessionmanager/statistics.php'), $t('session_statistics'));
 if ($error !== '') {
     echo $OUTPUT->notification(s($error), 'error');
@@ -359,9 +358,10 @@ if ($rows) {
     echo html_writer::div(html_writer::table($table), 'table-responsive');
     echo $OUTPUT->paging_bar(count($rows), $page, $pagesize, new moodle_url($url, ['review' => 1]));
     echo html_writer::tag('p', $t('previewnote'));
+    echo html_writer::tag('p', $t('queue_preview_note'));
     $startform('apply');
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'token', 'value' => $token]);
-    $endform($t('apply'));
+    $endform($t('queue_submit'));
 }
 
 $startform('cohorts');
