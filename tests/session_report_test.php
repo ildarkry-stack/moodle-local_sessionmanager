@@ -70,11 +70,17 @@ final class session_report_test extends advanced_testcase {
         \mod_quiz\quiz_settings::create($resit->id)->get_grade_calculator()->recompute_quiz_sumgrades();
         $quizgenerator = $generator->get_plugin_generator('mod_quiz');
         $attempt = $quizgenerator->create_attempt($resit->id, $second->id);
-        $DB->update_record('quiz_attempts', (object) ['id' => $attempt->id, 'state' => 'finished', 'timefinish' => time()]);
+        $DB->update_record('quiz_attempts', (object) [
+            'id' => $attempt->id, 'state' => 'finished', 'timefinish' => time(), 'preview' => 0,
+        ]);
         $preview = $quizgenerator->create_attempt($resit->id, $first->id);
         $DB->update_record('quiz_attempts', (object) [
             'id' => $preview->id, 'state' => 'finished', 'timefinish' => time(), 'preview' => 1,
         ]);
+        $this->assertEquals($resit->id, session_report::targets($childcourse->id)[2]->instance);
+        $this->assertTrue($DB->record_exists('quiz_attempts', [
+            'id' => $attempt->id, 'userid' => $second->id, 'quiz' => $resit->id, 'state' => 'finished', 'preview' => 0,
+        ]));
         $direct = session_report::administration(session_report::courses($parent->id, false), '', 0, 50);
         $this->assertSame(1, $direct['enrolled']);
         $this->assertSame(1, $direct['allpassed']);
