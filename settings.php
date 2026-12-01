@@ -14,4 +14,10 @@ if ($hassiteconfig) {
         new moodle_url('/local/sessionmanager/index.php'),
         'moodle/site:config'
     ));
+    $ADMIN->add('localplugins', new admin_externalpage(
+        'local_sessionmanager_statistics',
+        get_string('session_statistics', 'local_sessionmanager'),
+        new moodle_url('/local/sessionmanager/statistics.php'),
+        'moodle/site:config'
+    ));
 }

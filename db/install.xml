@@ -18,6 +18,7 @@
         <FIELD NAME="cohortid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="quizid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="stage" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="groupid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="oldopen" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="oldclose" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
@@ -29,7 +30,10 @@
         <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
         <KEY NAME="batchfk" TYPE="foreign" FIELDS="batchid" REFTABLE="local_sessionmanager_batch" REFFIELDS="id"/>
       </KEYS>
-      <INDEXES><INDEX NAME="overrideidx" UNIQUE="false" FIELDS="overrideid"/></INDEXES>
+      <INDEXES>
+        <INDEX NAME="overrideidx" UNIQUE="false" FIELDS="overrideid"/>
+        <INDEX NAME="coursestageidx" UNIQUE="false" FIELDS="courseid,stage"/>
+      </INDEXES>
     </TABLE>
     <TABLE NAME="local_sessionmanager_preset" COMMENT="Named cohort selections for future sessions">
       <FIELDS>

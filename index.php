@@ -302,6 +302,7 @@ $multiplepicker = static function (string $kind, string $label, string $placehol
 echo $OUTPUT->header();
 echo $OUTPUT->heading($t('pluginname'));
 echo html_writer::link($logurl, $t('history'));
+echo ' · ' . html_writer::link(new moodle_url('/local/sessionmanager/statistics.php'), $t('session_statistics'));
 if ($error !== '') {
     echo $OUTPUT->notification(s($error), 'error');
 }

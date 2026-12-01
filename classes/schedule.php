@@ -354,6 +354,7 @@ final class schedule {
                     'cohortid' => $row['cohortid'],
                     'courseid' => $row['courseid'],
                     'quizid' => $row['quizid'],
+                    'stage' => $row['stage'],
                     'groupid' => $row['groupid'],
                     'oldopen' => $row['oldopen'],
                     'oldclose' => $row['oldclose'],

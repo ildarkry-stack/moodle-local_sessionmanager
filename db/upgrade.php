@@ -27,5 +27,18 @@ function xmldb_local_sessionmanager_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026120103, 'local', 'sessionmanager');
     }
+    if ($oldversion < 2026120109) {
+        $manager = $DB->get_manager();
+        $table = new xmldb_table('local_sessionmanager_change');
+        $field = new xmldb_field('stage', XMLDB_TYPE_INTEGER, '2', null, XMLDB_NOTNULL, null, '0', 'quizid');
+        if (!$manager->field_exists($table, $field)) {
+            $manager->add_field($table, $field);
+        }
+        $index = new xmldb_index('coursestageidx', XMLDB_INDEX_NOTUNIQUE, ['courseid', 'stage']);
+        if (!$manager->index_exists($table, $index)) {
+            $manager->add_index($table, $index);
+        }
+        upgrade_plugin_savepoint(true, 2026120109, 'local', 'sessionmanager');
+    }
     return true;
 }
