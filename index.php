@@ -10,6 +10,8 @@ require_once($CFG->libdir . '/adminlib.php');
 
 use local_sessionmanager\schedule;
 use local_sessionmanager\cohort_preset;
+use local_sessionmanager\cohort_picker;
+use local_sessionmanager\csv_import;
 use local_sessionmanager\form\schedule_form;
 
 admin_externalpage_setup('local_sessionmanager');
@@ -42,23 +44,45 @@ $presetid = optional_param('presetid', 0, PARAM_INT);
 $activepreset = max(0, optional_param('activepreset', 0, PARAM_INT));
 $presetname = '';
 $notice = '';
+$success = '';
+$query = optional_param('cohortquery', '', PARAM_TEXT);
+$grouppage = max(0, optional_param('grouppage', 0, PARAM_INT));
 
 if ($action && data_submitted()) {
     require_sesskey();
     try {
-        if ($action === 'cohorts' && optional_param('presetop', '', PARAM_ALPHA) === 'save') {
-            $presetname = optional_param('presetname', '', PARAM_TEXT);
-            $newid = cohort_preset::create($presetname, $cohortids);
+        $presetop = optional_param('presetop', '', PARAM_ALPHA);
+        if ($action === 'cohorts' && in_array($presetop, ['save', 'import'], true)) {
+            $presetname = optional_param($presetop === 'import' ? 'importpresetname' : 'presetname', '', PARAM_TEXT);
+            $ids = $presetop === 'import' ? csv_import::cohorts(csv_import::uploaded('presetfile')) : $cohortids;
+            $newid = cohort_preset::create($presetname, $ids);
             unset($SESSION->local_sessionmanager_preview);
             redirect(new moodle_url($url, [
                 'presetid' => $newid, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
             ]), $t('presetsaved'));
         }
-        if ($action === 'cohorts' && optional_param('presetop', '', PARAM_ALPHA) === 'load') {
+        if ($action === 'cohorts' && $presetop === 'load') {
             [$cohortids, $missing] = cohort_preset::load($presetid);
             $activepreset = $presetid;
             $notice = $missing ? $t('presetremoved', $missing) : '';
             unset($SESSION->local_sessionmanager_preview);
+        }
+        if ($action === 'cohorts' && optional_param('cohortop', '', PARAM_ALPHA) === 'addpage') {
+            $query = optional_param('visiblequery', '', PARAM_TEXT);
+            $grouppage = optional_param('visiblepage', 0, PARAM_INT);
+            [$visible] = cohort_picker::search($query, $grouppage);
+            $cohortids = array_values(array_unique(array_merge($cohortids, array_map('intval', array_keys($visible)))));
+        }
+        if ($action === 'importdates') {
+            if (!$cohortids || !$courseids) {
+                throw new moodle_exception('noplans', schedule::COMPONENT);
+            }
+            if (!isset($zones[$zoneid])) {
+                throw new moodle_exception('badzone', schedule::COMPONENT);
+            }
+            $restore = csv_import::windows(csv_import::uploaded('datesfile'), $cohortids, (bool) $activepreset, $zone);
+            unset($SESSION->local_sessionmanager_preview);
+            $success = $t('importdatesready');
         }
         if ($action === 'apply') {
             $saved = $SESSION->local_sessionmanager_preview ?? null;
@@ -152,8 +176,9 @@ if (isset($categories[$categoryid]) && $categoryid) {
         $scope = array_merge($scope, array_map('intval', $category->get_all_children_ids()));
     }
 }
-$cohorts = $DB->get_records('cohort', null, 'name, id', 'id,name,idnumber');
+$cohorts = $cohortids ? $DB->get_records_list('cohort', 'id', $cohortids, 'name, id', 'id,name,idnumber') : [];
 $cohortids = array_values(array_intersect($cohortids, array_keys($cohorts)));
+[$cohortresults, $cohortcount, $grouppage] = cohort_picker::search($query, $grouppage);
 $instances = schedule::instances($cohortids);
 $courselinks = [];
 foreach ($instances as $instance) {
@@ -166,7 +191,11 @@ if ($scope) {
 $courseids = array_values(array_intersect($courseids, array_keys($courses)));
 
 $startform = static function (string $step) use ($url, $categoryid, $subcategories, $activepreset): void {
-    echo html_writer::start_tag('form', ['method' => 'post', 'action' => $url->out_omit_querystring()]);
+    $attributes = ['method' => 'post', 'action' => $url->out_omit_querystring()];
+    if ($step === 'cohorts' || $step === 'importdates') {
+        $attributes['enctype'] = 'multipart/form-data';
+    }
+    echo html_writer::start_tag('form', $attributes);
     foreach (['action' => $step, 'sesskey' => sesskey()] as $name => $value) {
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
     }
@@ -204,6 +233,9 @@ if ($error !== '') {
 }
 if ($notice !== '') {
     echo $OUTPUT->notification(s($notice), 'warning');
+}
+if ($success !== '') {
+    echo $OUTPUT->notification($success, 'success');
 }
 if ($issues) {
     echo $OUTPUT->heading($t('readiness'), 3);
@@ -285,16 +317,62 @@ if ($presets) {
         'd-flex flex-wrap gap-2 mb-3'
     );
 }
-foreach ($cohorts as $cohort) {
-    $label = $cohort->name . ' (#' . $cohort->id . ($cohort->idnumber ? ', ' . $cohort->idnumber : '') . ')';
-    $check('cohorts', (int) $cohort->id, $label, in_array((int) $cohort->id, $cohortids, true));
+echo $OUTPUT->heading($t('selectedcohorts', count($cohortids)), 4);
+if ($cohorts) {
+    foreach ($cohorts as $cohort) {
+        $check('cohorts', (int) $cohort->id, cohort_picker::label($cohort), true);
+    }
+} else {
+    echo html_writer::tag('p', $t('noselectedcohorts'));
 }
-echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($presetname !== '' ? ['open' => 'open'] : []));
+echo html_writer::label($t('cohortsearch'), 'cohortquery', false, ['class' => 'mt-3']);
+echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'visiblequery', 'value' => $query]);
+echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'visiblepage', 'value' => $grouppage]);
+echo html_writer::div(
+    html_writer::empty_tag('input', [
+        'name' => 'cohortquery', 'id' => 'cohortquery', 'type' => 'search', 'value' => $query,
+        'class' => 'form-control w-auto', 'placeholder' => $t('cohortsearchhint'),
+    ]) .
+    html_writer::tag('button', $t('searchcohorts'), [
+        'type' => 'submit', 'name' => 'grouppage', 'value' => 0, 'class' => 'btn btn-secondary',
+    ]),
+    'd-flex flex-wrap gap-2 mb-2'
+);
+if ($cohortresults) {
+    $available = array_diff_key($cohortresults, $cohorts);
+    if ($available) {
+        foreach ($available as $cohort) {
+            $check('cohorts', (int) $cohort->id, cohort_picker::label($cohort), false);
+        }
+        echo html_writer::div(html_writer::tag('button', $t('addmarked'), [
+            'type' => 'submit', 'name' => 'grouppage', 'value' => $grouppage, 'class' => 'btn btn-secondary',
+        ]) . html_writer::tag('button', $t('addpage'), [
+            'type' => 'submit', 'name' => 'cohortop', 'value' => 'addpage', 'class' => 'btn btn-outline-secondary',
+        ]), 'd-flex flex-wrap gap-2 mt-2');
+    } else {
+        echo html_writer::tag('p', $t('cohortpagealready'));
+    }
+    $pages = (int) ceil($cohortcount / cohort_picker::PAGE_SIZE);
+    if ($pages > 1) {
+        $pagination = ['type' => 'submit', 'name' => 'grouppage', 'class' => 'btn btn-outline-secondary'];
+        $buttons = $grouppage > 0 ? html_writer::tag('button', $t('previousgroups'),
+            $pagination + ['value' => $grouppage - 1]) : '';
+        $buttons .= html_writer::span($t('cohortpage', (object) ['page' => $grouppage + 1, 'pages' => $pages]));
+        if ($grouppage + 1 < $pages) {
+            $buttons .= html_writer::tag('button', $t('nextgroups'), $pagination + ['value' => $grouppage + 1]);
+        }
+        echo html_writer::div($buttons, 'd-flex align-items-center gap-2 mt-2');
+    }
+} else {
+    echo html_writer::tag('p', $t('cohortnomatches'));
+}
+$importerror = $error !== '' && optional_param('presetop', '', PARAM_ALPHA) === 'import';
+echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($presetname !== '' && !$importerror ? ['open' => 'open'] : []));
 echo html_writer::tag('summary', $t('savepreset'));
 echo html_writer::label($t('presetname'), 'presetname', false, ['class' => 'mt-2']);
 echo html_writer::div(
     html_writer::empty_tag('input', [
-        'type' => 'text', 'name' => 'presetname', 'id' => 'presetname', 'value' => $presetname,
+        'type' => 'text', 'name' => 'presetname', 'id' => 'presetname', 'value' => $importerror ? '' : $presetname,
         'maxlength' => cohort_preset::NAME_LENGTH, 'class' => 'form-control w-auto',
     ]) .
     html_writer::tag('button', $t('savepreset'), [
@@ -302,6 +380,23 @@ echo html_writer::div(
     ]),
     'd-flex flex-wrap gap-2'
 );
+echo html_writer::end_tag('details');
+echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($importerror ? ['open' => 'open'] : []));
+echo html_writer::tag('summary', $t('importpreset'));
+echo html_writer::tag('p', $t('importpresethelp'));
+echo html_writer::link(new moodle_url('/local/sessionmanager/examples/cohorts.csv'), $t('csvsample'));
+echo html_writer::div(html_writer::label($t('presetname'), 'importpresetname') .
+    html_writer::empty_tag('input', [
+        'type' => 'text', 'name' => 'importpresetname', 'id' => 'importpresetname', 'value' => $importerror ? $presetname : '',
+        'maxlength' => cohort_preset::NAME_LENGTH, 'class' => 'form-control w-auto',
+    ]), 'mb-2');
+echo html_writer::div(html_writer::label($t('importpreset'), 'presetfile') .
+    html_writer::empty_tag('input', [
+        'type' => 'file', 'name' => 'presetfile', 'id' => 'presetfile', 'accept' => '.csv,text/csv', 'class' => 'form-control w-auto',
+    ]), 'mb-2');
+echo html_writer::tag('button', $t('importpreset'), [
+    'type' => 'submit', 'name' => 'presetop', 'value' => 'import', 'class' => 'btn btn-secondary',
+]);
 echo html_writer::end_tag('details');
 $endform($t('findcourses'));
 
@@ -321,6 +416,24 @@ if ($cohortids) {
 }
 
 if ($courseids) {
+    echo html_writer::start_tag('details', ['class' => 'my-3'] + ($action === 'importdates' ? ['open' => 'open'] : []));
+    echo html_writer::tag('summary', $t('importdates'));
+    echo html_writer::tag('p', $t($activepreset ? 'importsetdateshelp' : 'importcohortdateshelp'));
+    echo html_writer::link(new moodle_url('/local/sessionmanager/examples/' . ($activepreset ? 'set-dates.csv' : 'cohort-dates.csv')),
+        $t('csvsample'));
+    $startform('importdates');
+    $carry('cohorts', $cohortids);
+    $carry('courses', $courseids);
+    echo html_writer::label($t('timezone'), 'menuimportzone');
+    echo html_writer::select(array_map('s', $zones), 'zone', $zone->getName(), false, ['class' => 'form-select w-auto',
+        'id' => 'menuimportzone']);
+    echo html_writer::label($t('importdates'), 'datesfile');
+    echo html_writer::empty_tag('input', [
+        'type' => 'file', 'name' => 'datesfile', 'id' => 'datesfile', 'accept' => '.csv,text/csv',
+        'required' => 'required', 'class' => 'form-control w-auto',
+    ]);
+    $endform($t('importdates'));
+    echo html_writer::end_tag('details');
     $selectedcourses = array_intersect_key($courses, array_flip($courseids));
     $selectedcohorts = array_intersect_key($cohorts, array_flip($cohortids));
     $quizzes = [];
