@@ -15,6 +15,7 @@ use local_sessionmanager\csv_import;
 use local_sessionmanager\form\schedule_form;
 
 admin_externalpage_setup('local_sessionmanager');
+$PAGE->requires->js(new moodle_url('/local/sessionmanager/js/cohort_picker.js'));
 $url = new moodle_url('/local/sessionmanager/index.php');
 $logurl = new moodle_url('/local/sessionmanager/history.php');
 $t = static fn(string $key, mixed $a = null) => get_string($key, schedule::COMPONENT, $a);
@@ -317,11 +318,24 @@ if ($presets) {
         'd-flex flex-wrap gap-2 mb-3'
     );
 }
+echo html_writer::start_div('', [
+    'id' => 'sessionmanager-cohort-picker',
+    'data-endpoint' => (new moodle_url('/local/sessionmanager/cohort_search.php'))->out(false),
+    'data-loading-text' => $t('cohortloading'),
+    'data-error-text' => $t('cohortlookuperror'),
+    'data-empty-text' => $t('cohortnomatches'),
+    'data-added-text' => $t('cohortadded'),
+    'data-add-text' => $t('cohortadd'),
+    'data-remove-text' => $t('cohortremove'),
+]);
+echo html_writer::start_div('', ['data-cohort-fallback' => '']);
 echo $OUTPUT->heading($t('selectedcohorts', count($cohortids)), 4);
 if ($cohorts) {
+    echo html_writer::start_div('', ['data-cohort-initial' => '']);
     foreach ($cohorts as $cohort) {
         $check('cohorts', (int) $cohort->id, cohort_picker::label($cohort), true);
     }
+    echo html_writer::end_div();
 } else {
     echo html_writer::tag('p', $t('noselectedcohorts'));
 }
@@ -366,6 +380,28 @@ if ($cohortresults) {
 } else {
     echo html_writer::tag('p', $t('cohortnomatches'));
 }
+echo html_writer::end_div();
+echo html_writer::start_div('border rounded p-3 my-3 d-none', ['data-cohort-interactive' => '']);
+echo $OUTPUT->heading($t('cohortselection'), 4);
+echo html_writer::tag('ul', '', ['class' => 'list-unstyled mb-2', 'data-cohort-chosen' => '']);
+echo html_writer::label($t('cohortsearch'), 'sessionmanager-cohort-input', false, ['class' => 'fw-bold']);
+echo html_writer::empty_tag('input', [
+    'id' => 'sessionmanager-cohort-input', 'type' => 'search', 'class' => 'form-control',
+    'placeholder' => $t('cohortsearchtype'), 'value' => $query, 'maxlength' => 255, 'autocomplete' => 'off',
+    'aria-controls' => 'sessionmanager-cohort-results', 'data-cohort-input' => '',
+]);
+echo html_writer::start_div('d-none mt-1', ['id' => 'sessionmanager-cohort-results', 'data-cohort-results' => '']);
+echo html_writer::tag('ul', '', [
+    'class' => 'list-group overflow-auto mb-2', 'style' => 'max-height: 18rem', 'data-cohort-options' => '',
+    'aria-label' => $t('cohortsearch'),
+]);
+echo html_writer::tag('p', '', ['class' => 'mb-2', 'data-cohort-status' => '', 'role' => 'status']);
+echo html_writer::tag('button', $t('cohortmore'), [
+    'type' => 'button', 'class' => 'btn btn-link d-none', 'data-cohort-more' => '',
+]);
+echo html_writer::end_div();
+echo html_writer::end_div();
+echo html_writer::end_div();
 $importerror = $error !== '' && optional_param('presetop', '', PARAM_ALPHA) === 'import';
 echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($presetname !== '' && !$importerror ? ['open' => 'open'] : []));
 echo html_writer::tag('summary', $t('savepreset'));
