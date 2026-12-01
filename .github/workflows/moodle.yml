@@ -37,6 +37,8 @@ jobs:
           coverage: none
       - name: PHP syntax
         run: find plugin -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Generate the Moodle PHPUnit locale
+        run: sudo locale-gen en_AU.UTF-8
       - name: Configure Moodle
         working-directory: moodle
         run: |
@@ -72,3 +74,23 @@ jobs:
         run: |
           php "$MOODLE_WEBROOT/admin/tool/phpunit/cli/init.php"
           vendor/bin/phpunit --testsuite local_sessionmanager_testsuite
+
+  package:
+    needs: phpunit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+      - name: Build the Moodle installation ZIP
+        run: |
+          mkdir -p package/sessionmanager
+          git -C plugin archive HEAD | tar -x -C package/sessionmanager
+          cd package
+          zip -qr local_sessionmanager.zip sessionmanager -x 'sessionmanager/.github/*'
+          unzip -t local_sessionmanager.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: local_sessionmanager
+          path: package/local_sessionmanager.zip
+          if-no-files-found: error
