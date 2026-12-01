@@ -39,6 +39,7 @@ $subcategories = optional_param('subcategories', 0, PARAM_BOOL);
 $review = optional_param('review', 0, PARAM_BOOL);
 $page = max(0, optional_param('page', 0, PARAM_INT));
 $presetid = optional_param('presetid', 0, PARAM_INT);
+$activepreset = max(0, optional_param('activepreset', 0, PARAM_INT));
 $presetname = '';
 $notice = '';
 
@@ -55,6 +56,7 @@ if ($action && data_submitted()) {
         }
         if ($action === 'cohorts' && optional_param('presetop', '', PARAM_ALPHA) === 'load') {
             [$cohortids, $missing] = cohort_preset::load($presetid);
+            $activepreset = $presetid;
             $notice = $missing ? $t('presetremoved', $missing) : '';
             unset($SESSION->local_sessionmanager_preview);
         }
@@ -66,7 +68,7 @@ if ($action && data_submitted()) {
             }
             unset($SESSION->local_sessionmanager_preview);
             [$cohortids, $courseids, $mapping] = $saved['spec'];
-            [$categoryid, $subcategories] = $saved['scope'] ?? [0, false];
+            [$categoryid, $subcategories, $activepreset] = ($saved['scope'] ?? []) + [0, false, 0];
             $zone = new DateTimeZone($saved['timezone']);
             $restore = $saved['spec'][3];
             $batch = schedule::apply($saved['spec'], $saved['rows'], $saved['timezone']);
@@ -86,12 +88,13 @@ if ($action && data_submitted()) {
             if (!isset($zones[$zoneid])) {
                 throw new moodle_exception('badzone', schedule::COMPONENT);
             }
+            $datetargets = schedule_form::date_targets($cohortids, (bool) $activepreset);
             foreach ($enabled as $stage) {
                 $mapping['idnumbers'][$stage] = optional_param('target_' . $stage, '', PARAM_TEXT);
                 foreach ($courseids as $courseid) {
                     $mapping[$courseid][$stage] = required_param("quiz_{$courseid}_{$stage}", PARAM_INT);
                 }
-                foreach ($cohortids as $cohortid) {
+                foreach ($datetargets as $cohortid) {
                     foreach (['open', 'close'] as $field) {
                         $entered["{$field}_{$cohortid}_{$stage}"] = required_param_array("{$field}_{$cohortid}_{$stage}", PARAM_INT);
                     }
@@ -101,6 +104,7 @@ if ($action && data_submitted()) {
                     ];
                 }
             }
+            $windows = schedule_form::expand_windows($windows, $cohortids, (bool) $activepreset);
             $spec = [$cohortids, $courseids, $mapping, $windows];
             try {
                 $rows = schedule::plan(...$spec);
@@ -111,7 +115,7 @@ if ($action && data_submitted()) {
             $token = bin2hex(random_bytes(24));
             $SESSION->local_sessionmanager_preview = [
                 'token' => $token, 'spec' => $spec, 'rows' => $rows, 'timezone' => $zone->getName(),
-                'scope' => [$categoryid, $subcategories],
+                'scope' => [$categoryid, $subcategories, $activepreset],
             ];
             redirect(new moodle_url($url, ['review' => 1]));
         }
@@ -123,6 +127,7 @@ if ($action && data_submitted()) {
 if (!$action && !$review && $presetid > 0) {
     try {
         [$cohortids, $missing] = cohort_preset::load($presetid);
+        $activepreset = $presetid;
         $notice = $missing ? $t('presetremoved', $missing) : '';
     } catch (moodle_exception $e) {
         $error = $e->getMessage();
@@ -131,7 +136,7 @@ if (!$action && !$review && $presetid > 0) {
 
 if ($review && ($saved = $SESSION->local_sessionmanager_preview ?? null)) {
     [$cohortids, $courseids, $mapping, $windows] = $saved['spec'];
-    [$categoryid, $subcategories] = $saved['scope'] ?? [0, false];
+    [$categoryid, $subcategories, $activepreset] = ($saved['scope'] ?? []) + [0, false, 0];
     $zone = new DateTimeZone($saved['timezone']);
     $rows = $saved['rows'];
     $token = $saved['token'];
@@ -160,11 +165,12 @@ if ($scope) {
 }
 $courseids = array_values(array_intersect($courseids, array_keys($courses)));
 
-$startform = static function (string $step) use ($url, $categoryid, $subcategories): void {
+$startform = static function (string $step) use ($url, $categoryid, $subcategories, $activepreset): void {
     echo html_writer::start_tag('form', ['method' => 'post', 'action' => $url->out_omit_querystring()]);
     foreach (['action' => $step, 'sesskey' => sesskey()] as $name => $value) {
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
     }
+    echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'activepreset', 'value' => $activepreset]);
     if ($step !== 'cohorts') {
         foreach (['categoryid' => $categoryid, 'subcategories' => (int) $subcategories] as $name => $value) {
             echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
@@ -212,22 +218,36 @@ if ($rows) {
     echo $OUTPUT->heading($t('preview'), 3);
     echo html_writer::tag('p', s($t('timezone') . ' — ' . $zone->getName()));
     $table = new html_table();
-    $table->head = array_map($t, ['course', 'cohort', 'group', 'quiz', 'baseclose', 'previous', 'newwindow', 'personal']);
+    $headings = ['course', 'cohort', 'group', 'quiz', 'baseclose', 'previous'];
+    if (!$activepreset) {
+        $headings[] = 'newwindow';
+    }
+    $headings[] = 'personal';
+    $table->head = array_map($t, $headings);
     $pagesize = 30;
     $page = min($page, intdiv(count($rows) - 1, $pagesize));
     echo html_writer::tag('p', $t('previewtotal', count($rows)));
     $window = static fn(int $open, int $close) => schedule::format_time($open, $zone) . ' → ' . schedule::format_time($close, $zone);
+    if ($activepreset && $restore) {
+        echo $OUTPUT->heading($t('sharedwindow'), 4);
+        foreach (reset($restore) as $stage => [$open, $close]) {
+            echo html_writer::tag('p', $t('stage' . $stage) . ' — ' . s($window($open, $close)));
+        }
+    }
     foreach (array_slice($rows, $page * $pagesize, $pagesize) as $row) {
-        $table->data[] = [
+        $cells = [
             s($row['course']),
             s($cohorts[$row['cohortid']]->name ?? '#' . $row['cohortid']),
             s($row['group']) . ' (#' . $row['groupid'] . ', ' . $t('members', $row['members']) . ')',
             s($row['quiz']) . ' — ' . $t('stage' . $row['stage']),
             s(schedule::format_time($row['baseclose'], $zone)),
             $row['oldopen'] === null ? '—' : s($window($row['oldopen'], $row['oldclose'])),
-            s($window($row['open'], $row['close'])),
-            $row['personal'],
         ];
+        if (!$activepreset) {
+            $cells[] = s($window($row['open'], $row['close']));
+        }
+        $cells[] = $row['personal'];
+        $table->data[] = $cells;
     }
     echo html_writer::div(html_writer::table($table), 'table-responsive');
     echo $OUTPUT->paging_bar(count($rows), $page, $pagesize, new moodle_url($url, ['review' => 1]));
@@ -257,7 +277,8 @@ $presets = cohort_preset::options();
 if ($presets) {
     echo html_writer::label($t('savedpresets'), 'menupresetid');
     echo html_writer::div(
-        html_writer::select(array_map('s', $presets), 'presetid', $presetid, [0 => $t('selectpreset')], ['class' => 'form-select w-auto']) .
+        html_writer::select(array_map('s', $presets), 'presetid', $presetid ?: $activepreset, [0 => $t('selectpreset')],
+            ['class' => 'form-select w-auto']) .
         html_writer::tag('button', $t('loadpreset'), [
             'type' => 'submit', 'name' => 'presetop', 'value' => 'load', 'class' => 'btn btn-secondary',
         ]),
@@ -308,11 +329,13 @@ if ($courseids) {
     }
     $form = new schedule_form($url, [
         'categoryid' => $categoryid, 'subcategories' => $subcategories, 'zones' => $zones,
+        'activepreset' => $activepreset,
         'courses' => $selectedcourses, 'cohorts' => $selectedcohorts, 'quizzes' => $quizzes,
     ]);
     if ($restore) {
         $enabled = array_keys(reset($restore));
-        foreach ($restore as $cohortid => $stages) {
+        $formwindows = $activepreset ? [0 => reset($restore)] : $restore;
+        foreach ($formwindows as $cohortid => $stages) {
             foreach ($stages as $stage => [$open, $close]) {
                 $entered["open_{$cohortid}_{$stage}"] = strtotime(substr(schedule::format_time($open, $zone), 0, 16) . ' UTC');
                 $entered["close_{$cohortid}_{$stage}"] = strtotime(substr(schedule::format_time($close, $zone), 0, 16) . ' UTC');
@@ -324,7 +347,7 @@ if ($courseids) {
     foreach (schedule::STAGE_IDNUMBERS as $stage => $idnumber) {
         $defaults['enable_' . $stage] = (int) in_array($stage, $enabled, true);
         $defaults['target_' . $stage] = $mapping['idnumbers'][$stage] ?? $idnumber;
-        foreach (array_keys($selectedcohorts) as $cohortid) {
+        foreach (schedule_form::date_targets(array_keys($selectedcohorts), (bool) $activepreset) as $cohortid) {
             $defaults["open_{$cohortid}_{$stage}"] ??= strtotime($tomorrow->format('Y-m-d') . ' 00:00 UTC');
             $defaults["close_{$cohortid}_{$stage}"] ??= strtotime($tomorrow->format('Y-m-d') . ' 23:59 UTC');
         }
@@ -333,7 +356,7 @@ if ($courseids) {
         }
     }
     echo $OUTPUT->heading($t('configure'), 3);
-    echo html_writer::tag('p', $t('datehelp'));
+    echo html_writer::tag('p', $activepreset ? $t('shareddatehelp') : $t('datehelp'));
     $form->set_data($defaults);
     $form->display();
 }

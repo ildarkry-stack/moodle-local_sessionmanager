@@ -82,3 +82,5 @@ $string['presetstale'] = 'Some selected cohorts are no longer available. Refresh
 $string['presetduplicate'] = 'A set with this name already exists. Enter a different name.';
 $string['presetmissing'] = 'Select an existing cohort set.';
 $string['presetremoved'] = 'Cohorts removed from Moodle since the set was saved: {$a}. The remaining cohorts are selected.';
+$string['sharedwindow'] = 'Dates for all groups in this selection';
+$string['shareddatehelp'] = 'Set one opening and closing date per enabled stage. The dates apply to all selected cohorts.';

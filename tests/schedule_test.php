@@ -200,6 +200,35 @@ final class schedule_test extends advanced_testcase {
         $this->assertStringContainsString('name="target_1"', $html);
     }
 
+    public function test_saved_preset_has_one_date_pair_per_stage_and_uses_it_for_all_groups(): void {
+        global $PAGE;
+        [$spec] = $this->fixture();
+        $courseid = $spec[1][0];
+        [$first, $second] = $spec[0];
+        $url = new \moodle_url('/local/sessionmanager/index.php');
+        $PAGE->set_url($url);
+        $PAGE->set_context(\context_system::instance());
+        $form = new \local_sessionmanager\form\schedule_form($url, [
+            'categoryid' => 0, 'subcategories' => false, 'zones' => ['UTC' => 'UTC'], 'activepreset' => 1,
+            'courses' => [$courseid => get_course($courseid)],
+            'cohorts' => [$first => (object) ['name' => 'First'], $second => (object) ['name' => 'Second']],
+            'quizzes' => [$courseid => schedule::quizzes($courseid)],
+        ]);
+        $html = $form->render();
+        foreach (array_keys(schedule::STAGES) as $stage) {
+            $this->assertSame(1, substr_count($html, 'name="open_0_' . $stage . '[day]"'));
+            $this->assertSame(1, substr_count($html, 'name="close_0_' . $stage . '[day]"'));
+            $this->assertStringNotContainsString('name="open_' . $first . '_' . $stage . '[day]"', $html);
+            $this->assertStringNotContainsString('name="open_' . $second . '_' . $stage . '[day]"', $html);
+        }
+        $window = $spec[3][$first][1];
+        $spec[3] = \local_sessionmanager\form\schedule_form::expand_windows([0 => [1 => $window]], $spec[0], true);
+        $plan = schedule::plan(...$spec);
+        $this->assertSame([$first, $second], array_column($plan, 'cohortid'));
+        $this->assertSame([$window[0], $window[0]], array_column($plan, 'open'));
+        $this->assertSame([$window[1], $window[1]], array_column($plan, 'close'));
+    }
+
     public function test_membership_overlap_blocks_entire_plan(): void {
         [$spec, , , $students] = $this->fixture();
         cohort_add_member($spec[0][1], $students[0]->id);

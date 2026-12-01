@@ -20,6 +20,7 @@ final class schedule_form extends \moodleform {
             'action' => ['preview', PARAM_ALPHA],
             'categoryid' => [$options['categoryid'], PARAM_INT],
             'subcategories' => [(int) $options['subcategories'], PARAM_BOOL],
+            'activepreset' => [$options['activepreset'] ?? 0, PARAM_INT],
         ] as $name => [$value, $type]) {
             $form->addElement('hidden', $name, $value);
             $form->setType($name, $type);
@@ -42,8 +43,11 @@ final class schedule_form extends \moodleform {
             $form->addElement('text', $idfield, $t('quizidnumber'));
             $form->setType($idfield, PARAM_TEXT);
             $form->disabledIf($idfield, $switch, 'notchecked');
-            foreach ($options['cohorts'] as $id => $cohort) {
-                $form->addElement('static', "group_{$id}_{$stage}", '', \html_writer::tag('strong', s($cohort->name)));
+            foreach (self::date_targets(array_keys($options['cohorts']), !empty($options['activepreset'])) as $id) {
+                if ($id) {
+                    $cohort = $options['cohorts'][$id];
+                    $form->addElement('static', "group_{$id}_{$stage}", '', \html_writer::tag('strong', s($cohort->name)));
+                }
                 foreach (['open', 'close'] as $field) {
                     $name = "{$field}_{$id}_{$stage}";
                     // Interpret the selected wall time in the chosen zone after submission.
@@ -63,6 +67,16 @@ final class schedule_form extends \moodleform {
             }
         }
         $this->add_action_buttons(false, $t('preview'));
+    }
+
+    /** Use one date field set for a saved cohort selection, otherwise one for each cohort. */
+    public static function date_targets(array $cohortids, bool $shared): array {
+        return $shared ? [0] : $cohortids;
+    }
+
+    /** Expand the shared dates so the scheduler still validates and writes each cohort separately. */
+    public static function expand_windows(array $input, array $cohortids, bool $shared): array {
+        return $shared ? array_fill_keys($cohortids, $input[0] ?? []) : $input;
     }
 
     /**
