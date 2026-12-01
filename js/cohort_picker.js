@@ -1,11 +1,10 @@
 // This file is part of Moodle - https://moodle.org/.
 // Licensed under the GNU General Public License, version 3 or later.
 
-(() => {
+const initSessionManagerMultiplePicker = (root) => {
     'use strict';
 
-    const root = document.getElementById('sessionmanager-cohort-picker');
-    if (!root || !window.fetch) {
+    if (root.dataset.endpoint && !window.fetch) {
         return;
     }
 
@@ -20,6 +19,13 @@
     const form = root.closest('form');
     const selected = new Map();
     const buttons = new Map();
+    const initial = Array.from(fallback.querySelectorAll('[data-cohort-initial] input'));
+    const localOptions = initial.filter(check => check.dataset.optionName !== undefined).map(check => ({
+        id: check.value,
+        name: check.dataset.optionName,
+        idnumber: check.dataset.optionDetail,
+        label: check.nextElementSibling.textContent,
+    }));
     let request;
     let timer;
     let nextPage = 0;
@@ -52,7 +58,7 @@
         const row = element('li', 'd-flex align-items-center gap-2 mb-1');
         const checkbox = element('input', '');
         checkbox.type = 'hidden';
-        checkbox.name = 'cohorts[]';
+        checkbox.name = root.dataset.field;
         checkbox.value = id;
         const text = element('span', '', label);
         const remove = element('button', 'btn btn-link btn-sm p-0', root.dataset.removeText);
@@ -99,7 +105,7 @@
                 removeSelection(id);
             } else {
                 const suffix = cohort.idnumber ? ', ' + cohort.idnumber : '';
-                addSelection(id, cohort.name + ' (#' + id + suffix + ')');
+                addSelection(id, cohort.label ?? (cohort.name + ' (#' + id + suffix + ')'));
                 status.textContent = root.dataset.addedText + ' ' + cohort.name;
             }
         });
@@ -124,15 +130,23 @@
         status.textContent = root.dataset.loadingText;
         results.setAttribute('aria-busy', 'true');
         try {
-            const response = await fetch(root.dataset.endpoint, {
-                method: 'POST',
-                body: new URLSearchParams({q: query, page: String(page), sesskey: form.elements.sesskey.value}),
-                signal: controller.signal,
-            });
-            if (!response.ok) {
-                throw new Error('Lookup failed');
+            let payload;
+            if (root.dataset.endpoint) {
+                const response = await fetch(root.dataset.endpoint, {
+                    method: 'POST',
+                    body: new URLSearchParams({q: query, page: String(page), sesskey: form.elements.sesskey.value}),
+                    signal: controller.signal,
+                });
+                if (!response.ok) {
+                    throw new Error('Lookup failed');
+                }
+                payload = await response.json();
+            } else {
+                const terms = query.toLocaleLowerCase().split(/\s+/);
+                const matching = localOptions.filter(option => terms.every(term => option.label.toLocaleLowerCase().includes(term)));
+                const start = page * 25;
+                payload = {cohorts: matching.slice(start, start + 25), more: start + 25 < matching.length};
             }
-            const payload = await response.json();
             if (request !== controller || input.value.trim() !== query) {
                 return;
             }
@@ -170,7 +184,7 @@
         }
     };
 
-    fallback.querySelectorAll('[data-cohort-initial] input:checked').forEach(check => {
+    initial.filter(check => check.checked).forEach(check => {
         addSelection(check.value, check.nextElementSibling.textContent);
     });
     fallback.querySelectorAll('input, button').forEach(control => {
@@ -178,6 +192,12 @@
     });
     fallback.classList.add('d-none');
     interactive.classList.remove('d-none');
+    root.querySelector('[data-picker-select-all]')?.addEventListener('click', () => {
+        localOptions.forEach(option => addSelection(option.id, option.label));
+    });
+    root.querySelector('[data-picker-clear]')?.addEventListener('click', () => {
+        selected.forEach((row, id) => removeSelection(id));
+    });
     input.addEventListener('focus', open);
     input.addEventListener('click', open);
     input.addEventListener('input', () => {
@@ -203,4 +223,6 @@
             results.classList.add('d-none');
         }
     });
-})();
+};
+
+document.querySelectorAll('[data-sessionmanager-multiple]').forEach(initSessionManagerMultiplePicker);

@@ -213,13 +213,13 @@ $carry = static function (string $name, array $ids): void {
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name . '[]', 'value' => $id]);
     }
 };
-$check = static function (string $name, int $id, string $label, bool $checked): void {
+$check = static function (string $name, int $id, string $label, bool $checked, array $metadata = []): void {
     $attrs = ['name' => $name . '[]', 'value' => $id, 'type' => 'checkbox', 'class' => 'form-check-input',
         'id' => $name . '-' . $id];
     if ($checked) {
         $attrs['checked'] = 'checked';
     }
-    echo html_writer::div(html_writer::empty_tag('input', $attrs) .
+    echo html_writer::div(html_writer::empty_tag('input', $attrs + $metadata) .
         html_writer::label(s($label), $attrs['id'], false, ['class' => 'form-check-label']), 'form-check');
 };
 $endform = static function (string $label): void {
@@ -257,6 +257,46 @@ $singlepicker = static function (
         'data-single-picker' => '', 'data-empty-text' => $t('pickernomatches'),
         'data-placeholder-option' => $emptyoption === '' ? '' : '0',
     ]);
+};
+$multiplepicker = static function (string $kind, string $label, string $placeholder, string $more, string $value = '') use (
+    $t, $OUTPUT
+): void {
+    $inputid = 'sessionmanager-' . $kind . '-input';
+    $resultsid = 'sessionmanager-' . $kind . '-results';
+    echo html_writer::start_div('border rounded p-3 my-3 d-none', ['data-cohort-interactive' => '']);
+    if ($kind === 'course') {
+        echo $OUTPUT->heading($t('chosen_courses'), 4);
+        echo html_writer::div(
+            html_writer::tag('button', $t('select_all_courses'), [
+                'class' => 'btn btn-outline-secondary btn-sm', 'type' => 'button', 'data-picker-select-all' => '',
+            ]) . html_writer::tag('button', $t('clear_courses'), [
+                'class' => 'btn btn-outline-secondary btn-sm', 'type' => 'button', 'data-picker-clear' => '',
+            ]),
+            'd-flex flex-wrap gap-2 mb-2'
+        );
+    } else {
+        echo $OUTPUT->heading($t('cohortselection'), 4);
+    }
+    echo html_writer::tag('ul', '', [
+        'class' => 'list-unstyled overflow-auto mb-2', 'style' => 'max-height: 12rem', 'data-cohort-chosen' => '',
+    ]);
+    echo html_writer::label($label, $inputid, false, ['class' => 'fw-bold']);
+    echo html_writer::empty_tag('input', [
+        'id' => $inputid, 'type' => 'search', 'class' => 'form-control', 'placeholder' => $placeholder,
+        'value' => $value, 'maxlength' => 255, 'autocomplete' => 'off',
+        'aria-controls' => $resultsid, 'data-cohort-input' => '',
+    ]);
+    echo html_writer::start_div('d-none mt-1', ['id' => $resultsid, 'data-cohort-results' => '']);
+    echo html_writer::tag('ul', '', [
+        'class' => 'list-group overflow-auto mb-2', 'style' => 'max-height: 18rem', 'data-cohort-options' => '',
+        'aria-label' => $label,
+    ]);
+    echo html_writer::tag('p', '', ['class' => 'mb-2', 'data-cohort-status' => '', 'role' => 'status']);
+    echo html_writer::tag('button', $more, [
+        'type' => 'button', 'class' => 'btn btn-link d-none', 'data-cohort-more' => '',
+    ]);
+    echo html_writer::end_div();
+    echo html_writer::end_div();
 };
 
 echo $OUTPUT->header();
@@ -347,7 +387,8 @@ if ($presets) {
     );
 }
 echo html_writer::start_div('', [
-    'id' => 'sessionmanager-cohort-picker',
+    'data-sessionmanager-multiple' => '',
+    'data-field' => 'cohorts[]',
     'data-endpoint' => (new moodle_url('/local/sessionmanager/cohort_search.php'))->out(false),
     'data-loading-text' => $t('cohortloading'),
     'data-error-text' => $t('cohortlookuperror'),
@@ -409,26 +450,7 @@ if ($cohortresults) {
     echo html_writer::tag('p', $t('cohortnomatches'));
 }
 echo html_writer::end_div();
-echo html_writer::start_div('border rounded p-3 my-3 d-none', ['data-cohort-interactive' => '']);
-echo $OUTPUT->heading($t('cohortselection'), 4);
-echo html_writer::tag('ul', '', ['class' => 'list-unstyled mb-2', 'data-cohort-chosen' => '']);
-echo html_writer::label($t('cohortsearch'), 'sessionmanager-cohort-input', false, ['class' => 'fw-bold']);
-echo html_writer::empty_tag('input', [
-    'id' => 'sessionmanager-cohort-input', 'type' => 'search', 'class' => 'form-control',
-    'placeholder' => $t('cohortsearchtype'), 'value' => $query, 'maxlength' => 255, 'autocomplete' => 'off',
-    'aria-controls' => 'sessionmanager-cohort-results', 'data-cohort-input' => '',
-]);
-echo html_writer::start_div('d-none mt-1', ['id' => 'sessionmanager-cohort-results', 'data-cohort-results' => '']);
-echo html_writer::tag('ul', '', [
-    'class' => 'list-group overflow-auto mb-2', 'style' => 'max-height: 18rem', 'data-cohort-options' => '',
-    'aria-label' => $t('cohortsearch'),
-]);
-echo html_writer::tag('p', '', ['class' => 'mb-2', 'data-cohort-status' => '', 'role' => 'status']);
-echo html_writer::tag('button', $t('cohortmore'), [
-    'type' => 'button', 'class' => 'btn btn-link d-none', 'data-cohort-more' => '',
-]);
-echo html_writer::end_div();
-echo html_writer::end_div();
+$multiplepicker('cohort', $t('cohortsearch'), $t('cohortsearchtype'), $t('cohortmore'), $query);
 echo html_writer::end_div();
 $importerror = $error !== '' && optional_param('presetop', '', PARAM_ALPHA) === 'import';
 echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($presetname !== '' && !$importerror ? ['open' => 'open'] : []));
@@ -471,10 +493,26 @@ if ($cohortids) {
     } else {
         $startform('courses');
         $carry('cohorts', $cohortids);
+        echo html_writer::start_div('', [
+            'data-sessionmanager-multiple' => '', 'data-field' => 'courses[]',
+            'data-loading-text' => $t('course_loading'), 'data-error-text' => $t('course_search_error'),
+            'data-empty-text' => $t('course_no_matches'), 'data-added-text' => $t('course_added'),
+            'data-add-text' => $t('cohortadd'), 'data-remove-text' => $t('cohortremove'),
+        ]);
+        echo html_writer::start_div('', ['data-cohort-fallback' => '']);
+        echo html_writer::start_div('', ['data-cohort-initial' => '']);
+        $defaultall = !$courseids && $action !== 'courses';
         foreach ($courses as $course) {
-            $label = $course->fullname . ' (#' . $course->id . ') — ' . implode(', ', $courselinks[$course->id]);
-            $check('courses', (int) $course->id, $label, !$courseids || in_array((int) $course->id, $courseids, true));
+            $detail = '(#' . $course->id . ') — ' . implode(', ', $courselinks[$course->id]);
+            $label = $course->fullname . ' ' . $detail;
+            $check('courses', (int) $course->id, $label, $defaultall || in_array((int) $course->id, $courseids, true), [
+                'data-option-name' => $course->fullname, 'data-option-detail' => $detail,
+            ]);
         }
+        echo html_writer::end_div();
+        echo html_writer::end_div();
+        $multiplepicker('course', $t('find_courses'), $t('course_search_hint'), $t('more_courses'));
+        echo html_writer::end_div();
         $endform($t('configure'));
     }
 }
