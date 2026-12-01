@@ -78,9 +78,10 @@ final class schedule {
     }
 
     /** Resolve an automatic match by Moodle activity ID number, then by name. */
-    public static function match_quiz(array $quizzes, int $stage): int {
-        $idnumber = self::STAGE_IDNUMBERS[$stage];
-        $byid = array_filter($quizzes, static fn($cm) => trim((string) $cm->idnumber) === $idnumber);
+    public static function match_quiz(array $quizzes, int $stage, ?string $idnumber = null): int {
+        $idnumber ??= self::STAGE_IDNUMBERS[$stage];
+        $byid = $idnumber === '' ? [] :
+            array_filter($quizzes, static fn($cm) => trim((string) $cm->idnumber) === $idnumber);
         $byname = array_filter($quizzes, static fn($cm) => self::stage($cm->name) === $stage);
         if (count($byid) > 1 || ($byid && count($byname) === 1 && key($byid) !== key($byname))) {
             return 0;
@@ -119,9 +120,13 @@ final class schedule {
         $rows = [];
         $covered = [];
         $now = time();
+        $stages = array_intersect_key(self::STAGES, $windows[reset($cohortids)] ?? []);
+        if (!$stages) {
+            throw new moodle_exception('nostages', self::COMPONENT);
+        }
         foreach ($cohortids as $cohortid) {
             $DB->get_record('cohort', ['id' => $cohortid], 'id', MUST_EXIST);
-            foreach (self::STAGES as $stage => $unused) {
+            foreach ($stages as $stage => $unused) {
                 [$open, $close] = $windows[$cohortid][$stage] ?? [0, 0];
                 if ($open <= 0 || $close <= $open || $close <= $now) {
                     throw new moodle_exception('badwindow', self::COMPONENT, '', "$cohortid / $stage");
@@ -161,10 +166,10 @@ final class schedule {
                 "courseid = ? AND enrol = ? AND customint2 > 0", [$courseid, 'cohort']);
             $matched = [];
             $quizzes = self::quizzes($courseid);
-            foreach (self::STAGES as $stage => $name) {
+            foreach ($stages as $stage => $name) {
                 $id = $mapping[$courseid][$stage] ?? 0;
                 if (!$id) {
-                    $id = self::match_quiz($quizzes, $stage);
+                    $id = self::match_quiz($quizzes, $stage, $mapping['idnumbers'][$stage] ?? null);
                 }
                 if (!isset($quizzes[$id]) || isset($matched[$id])) {
                     throw new moodle_exception('badmatch', self::COMPONENT, '', "$course->shortname / $name");

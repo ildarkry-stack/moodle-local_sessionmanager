@@ -1,0 +1,83 @@
+<?php
+// This file is part of Moodle - https://moodle.org/.
+// Licensed under the GNU General Public License, version 3 or later.
+
+namespace local_sessionmanager\form;
+
+use local_sessionmanager\schedule;
+
+require_once($GLOBALS['CFG']->libdir . '/formslib.php');
+
+/**
+ * Exam and resit sections with native Moodle date controls.
+ */
+final class schedule_form extends \moodleform {
+    protected function definition(): void {
+        $form = $this->_form;
+        $options = $this->_customdata;
+        $t = static fn(string $key) => get_string($key, schedule::COMPONENT);
+        foreach ([
+            'action' => ['preview', PARAM_ALPHA],
+            'categoryid' => [$options['categoryid'], PARAM_INT],
+            'subcategories' => [(int) $options['subcategories'], PARAM_BOOL],
+        ] as $name => [$value, $type]) {
+            $form->addElement('hidden', $name, $value);
+            $form->setType($name, $type);
+        }
+        foreach (['cohorts' => $options['cohorts'], 'courses' => $options['courses']] as $name => $records) {
+            foreach (array_keys($records) as $index => $id) {
+                $field = "{$name}[{$index}]";
+                $form->addElement('hidden', $field, $id);
+                $form->setType($field, PARAM_INT);
+            }
+        }
+        $form->addElement('select', 'zone', $t('timezone'), $options['zones']);
+        foreach (schedule::STAGES as $stage => $unused) {
+            $section = 'stage' . $stage;
+            $switch = 'enable_' . $stage;
+            $idfield = 'target_' . $stage;
+            $form->addElement('header', $section, $t($section));
+            $form->setExpanded($section, true);
+            $form->addElement('advcheckbox', $switch, '', $t('enable' . $stage));
+            $form->addElement('text', $idfield, $t('quizidnumber'));
+            $form->setType($idfield, PARAM_TEXT);
+            $form->disabledIf($idfield, $switch, 'notchecked');
+            foreach ($options['cohorts'] as $id => $cohort) {
+                $form->addElement('static', "group_{$id}_{$stage}", '', \html_writer::tag('strong', s($cohort->name)));
+                foreach (['open', 'close'] as $field) {
+                    $name = "{$field}_{$id}_{$stage}";
+                    // Interpret the selected wall time in the chosen zone after submission.
+                    $form->addElement('date_time_selector', $name, $t($field), ['timezone' => 'UTC']);
+                    $form->disabledIf($name, $switch, 'notchecked');
+                }
+            }
+            foreach ($options['courses'] as $courseid => $course) {
+                $name = "quiz_{$courseid}_{$stage}";
+                $quizzes = $options['quizzes'][$courseid];
+                $choices = [0 => $t('auto')];
+                foreach ($quizzes as $cm) {
+                    $choices[$cm->instance] = $cm->name . ' (#' . $cm->id . ')';
+                }
+                $form->addElement('select', $name, get_string('quizincourse', schedule::COMPONENT, s($course->fullname)), $choices);
+                $form->disabledIf($name, $switch, 'notchecked');
+            }
+        }
+        $this->add_action_buttons(false, $t('preview'));
+    }
+
+    /**
+     * Convert the date selector's calendar parts using the explicitly selected time zone.
+     */
+    public static function submitted_time(string $name, \DateTimeZone $zone): int {
+        $parts = required_param_array($name, PARAM_INT);
+        foreach (['year', 'month', 'day', 'hour', 'minute'] as $part) {
+            if (!isset($parts[$part])) {
+                throw new \moodle_exception('baddate', schedule::COMPONENT, '', $name);
+            }
+        }
+        $calendar = \core_calendar\type_factory::get_calendar_instance();
+        $date = $calendar->convert_to_gregorian($parts['year'], $parts['month'], $parts['day'], $parts['hour'], $parts['minute']);
+        $value = sprintf('%04d-%02d-%02d %02d:%02d', $date['year'], $date['month'], $date['day'], $date['hour'], $date['minute']);
+        return schedule::parse_time($value, $zone);
+    }
+}

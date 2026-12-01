@@ -164,6 +164,42 @@ final class schedule_test extends advanced_testcase {
         $this->assertFalse($DB->record_exists('quiz_overrides', []));
     }
 
+    public function test_exam_only_ignores_disabled_resits(): void {
+        global $DB;
+        [$spec, , $quizzes] = $this->fixture();
+        $courseid = $spec[1][0];
+        foreach ($spec[3] as &$windows) {
+            unset($windows[2], $windows[3]);
+        }
+        unset($windows);
+        $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$courseid][2]->id]);
+        $plan = schedule::plan(...$spec);
+        $this->assertCount(2, $plan);
+        $this->assertSame([1, 1], array_column($plan, 'stage'));
+        schedule::apply($spec, $plan, 'UTC');
+        $this->assertFalse($DB->record_exists('quiz_overrides', ['quiz' => $quizzes[$courseid][2]->id]));
+    }
+
+    public function test_schedule_form_renders_native_date_controls(): void {
+        global $PAGE;
+        [$spec] = $this->fixture();
+        $courseid = $spec[1][0];
+        $cohortid = $spec[0][0];
+        $url = new \moodle_url('/local/sessionmanager/index.php');
+        $PAGE->set_url($url);
+        $PAGE->set_context(\context_system::instance());
+        $form = new \local_sessionmanager\form\schedule_form($url, [
+            'categoryid' => 0, 'subcategories' => false, 'zones' => ['UTC' => 'UTC'],
+            'courses' => [$courseid => get_course($courseid)], 'cohorts' => [$cohortid => (object) ['name' => 'Cohort']],
+            'quizzes' => [$courseid => schedule::quizzes($courseid)],
+        ]);
+        $form->set_data(['enable_1' => 1, 'target_1' => 'exam']);
+        $html = $form->render();
+        $this->assertStringContainsString('name="open_' . $cohortid . '_1[day]"', $html);
+        $this->assertStringContainsString('name="enable_2"', $html);
+        $this->assertStringContainsString('name="target_1"', $html);
+    }
+
     public function test_membership_overlap_blocks_entire_plan(): void {
         [$spec, , , $students] = $this->fixture();
         cohort_add_member($spec[0][1], $students[0]->id);

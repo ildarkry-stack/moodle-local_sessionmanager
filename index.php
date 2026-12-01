@@ -9,6 +9,7 @@ require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
 use local_sessionmanager\schedule;
+use local_sessionmanager\form\schedule_form;
 
 admin_externalpage_setup('local_sessionmanager');
 $url = new moodle_url('/local/sessionmanager/index.php');
@@ -29,6 +30,8 @@ $zoneid = optional_param('zone', $sitezone, PARAM_RAW_TRIMMED);
 $zone = new DateTimeZone(isset($zones[$zoneid]) ? $zoneid : $sitezone);
 $mapping = [];
 $entered = [];
+$enabled = [1];
+$restore = [];
 $issues = [];
 $categoryid = optional_param('categoryid', 0, PARAM_INT);
 $subcategories = optional_param('subcategories', 0, PARAM_BOOL);
@@ -48,12 +51,7 @@ if ($action && data_submitted()) {
             [$cohortids, $courseids, $mapping] = $saved['spec'];
             [$categoryid, $subcategories] = $saved['scope'] ?? [0, false];
             $zone = new DateTimeZone($saved['timezone']);
-            foreach ($saved['spec'][3] as $cohortid => $stages) {
-                foreach ($stages as $stage => [$open, $close]) {
-                    $entered["open_{$cohortid}_{$stage}"] = substr(schedule::format_time($open, $zone), 0, 16);
-                    $entered["close_{$cohortid}_{$stage}"] = substr(schedule::format_time($close, $zone), 0, 16);
-                }
-            }
+            $restore = $saved['spec'][3];
             $batch = schedule::apply($saved['spec'], $saved['rows'], $saved['timezone']);
             if ($batch) {
                 redirect(new moodle_url($logurl, ['batch' => $batch]), $t('applied'));
@@ -63,27 +61,26 @@ if ($action && data_submitted()) {
         if ($action === 'preview') {
             unset($SESSION->local_sessionmanager_preview);
             $windows = [];
-            foreach ($courseids as $courseid) {
-                foreach (schedule::STAGES as $stage => $unused) {
-                    $mapping[$courseid][$stage] = required_param("quiz_{$courseid}_{$stage}", PARAM_INT);
-                }
-            }
-            foreach ($cohortids as $cohortid) {
-                foreach (schedule::STAGES as $stage => $unused) {
-                    foreach (['open', 'close'] as $field) {
-                        $name = "{$field}_{$cohortid}_{$stage}";
-                        $entered[$name] = required_param($name, PARAM_RAW_TRIMMED);
-                    }
-                }
+            $enabled = array_filter(array_keys(schedule::STAGES), static fn($stage) =>
+                optional_param('enable_' . $stage, 0, PARAM_BOOL));
+            if (!$enabled) {
+                throw new moodle_exception('nostages', schedule::COMPONENT);
             }
             if (!isset($zones[$zoneid])) {
                 throw new moodle_exception('badzone', schedule::COMPONENT);
             }
-            foreach ($cohortids as $cohortid) {
-                foreach (schedule::STAGES as $stage => $unused) {
+            foreach ($enabled as $stage) {
+                $mapping['idnumbers'][$stage] = optional_param('target_' . $stage, '', PARAM_TEXT);
+                foreach ($courseids as $courseid) {
+                    $mapping[$courseid][$stage] = required_param("quiz_{$courseid}_{$stage}", PARAM_INT);
+                }
+                foreach ($cohortids as $cohortid) {
+                    foreach (['open', 'close'] as $field) {
+                        $entered["{$field}_{$cohortid}_{$stage}"] = required_param_array("{$field}_{$cohortid}_{$stage}", PARAM_INT);
+                    }
                     $windows[$cohortid][$stage] = [
-                        schedule::parse_time($entered["open_{$cohortid}_{$stage}"], $zone),
-                        schedule::parse_time($entered["close_{$cohortid}_{$stage}"], $zone),
+                        schedule_form::submitted_time("open_{$cohortid}_{$stage}", $zone),
+                        schedule_form::submitted_time("close_{$cohortid}_{$stage}", $zone),
                     ];
                 }
             }
@@ -112,12 +109,7 @@ if ($review && ($saved = $SESSION->local_sessionmanager_preview ?? null)) {
     $zone = new DateTimeZone($saved['timezone']);
     $rows = $saved['rows'];
     $token = $saved['token'];
-    foreach ($windows as $cohortid => $stages) {
-        foreach ($stages as $stage => [$open, $close]) {
-            $entered["open_{$cohortid}_{$stage}"] = substr(schedule::format_time($open, $zone), 0, 16);
-            $entered["close_{$cohortid}_{$stage}"] = substr(schedule::format_time($close, $zone), 0, 16);
-        }
-    }
+    $restore = $windows;
 }
 
 $categories = [0 => get_string('all')] + core_course_category::make_categories_list('', 0, ' / ');
@@ -216,16 +208,22 @@ if ($rows) {
     $endform($t('apply'));
 }
 
-echo $OUTPUT->heading($t('selectcohorts'), 3);
 $startform('cohorts');
-echo html_writer::label($t('category'), 'menucategoryid');
-echo html_writer::select(array_map('s', $categories), 'categoryid', $categoryid, false, ['class' => 'form-select']);
 $scopeattrs = ['name' => 'subcategories', 'value' => 1, 'type' => 'checkbox', 'id' => 'subcategories'];
 if ($subcategories) {
     $scopeattrs['checked'] = 'checked';
 }
-echo html_writer::div(html_writer::empty_tag('input', $scopeattrs) . ' ' .
-    html_writer::label($t('subcategories'), 'subcategories'), 'mb-2');
+echo html_writer::div(
+    html_writer::div(html_writer::label($t('category'), 'menucategoryid'), 'col-md-4 col-form-label') .
+    html_writer::div(
+        html_writer::select($categories, 'categoryid', $categoryid, false, ['class' => 'form-select w-auto']) .
+        html_writer::div(html_writer::empty_tag('input', $scopeattrs + ['class' => 'form-check-input']) . ' ' .
+            html_writer::label($t('subcategories'), 'subcategories', false, ['class' => 'form-check-label']), 'form-check mt-2'),
+        'col-md-8'
+    ),
+    'row my-4'
+);
+echo $OUTPUT->heading($t('selectcohorts'), 3);
 foreach ($cohorts as $cohort) {
     $label = $cohort->name . ' (#' . $cohort->id . ($cohort->idnumber ? ', ' . $cohort->idnumber : '') . ')';
     $check('cohorts', (int) $cohort->id, $label, in_array((int) $cohort->id, $cohortids, true));
@@ -248,46 +246,41 @@ if ($cohortids) {
 }
 
 if ($courseids) {
-    $startform('preview');
-    $carry('cohorts', $cohortids);
-    $carry('courses', $courseids);
+    $selectedcourses = array_intersect_key($courses, array_flip($courseids));
+    $selectedcohorts = array_intersect_key($cohorts, array_flip($cohortids));
+    $quizzes = [];
+    foreach ($courseids as $courseid) {
+        $quizzes[$courseid] = schedule::quizzes($courseid);
+    }
+    $form = new schedule_form($url, [
+        'categoryid' => $categoryid, 'subcategories' => $subcategories, 'zones' => $zones,
+        'courses' => $selectedcourses, 'cohorts' => $selectedcohorts, 'quizzes' => $quizzes,
+    ]);
+    if ($restore) {
+        $enabled = array_keys(reset($restore));
+        foreach ($restore as $cohortid => $stages) {
+            foreach ($stages as $stage => [$open, $close]) {
+                $entered["open_{$cohortid}_{$stage}"] = strtotime(substr(schedule::format_time($open, $zone), 0, 16) . ' UTC');
+                $entered["close_{$cohortid}_{$stage}"] = strtotime(substr(schedule::format_time($close, $zone), 0, 16) . ' UTC');
+            }
+        }
+    }
+    $defaults = ['zone' => $zone->getName()] + $entered;
+    $tomorrow = new DateTimeImmutable('tomorrow', $zone);
+    foreach (schedule::STAGE_IDNUMBERS as $stage => $idnumber) {
+        $defaults['enable_' . $stage] = (int) in_array($stage, $enabled, true);
+        $defaults['target_' . $stage] = $mapping['idnumbers'][$stage] ?? $idnumber;
+        foreach (array_keys($selectedcohorts) as $cohortid) {
+            $defaults["open_{$cohortid}_{$stage}"] ??= strtotime($tomorrow->format('Y-m-d') . ' 00:00 UTC');
+            $defaults["close_{$cohortid}_{$stage}"] ??= strtotime($tomorrow->format('Y-m-d') . ' 23:59 UTC');
+        }
+        foreach ($courseids as $courseid) {
+            $defaults["quiz_{$courseid}_{$stage}"] = $mapping[$courseid][$stage] ?? 0;
+        }
+    }
     echo $OUTPUT->heading($t('configure'), 3);
     echo html_writer::tag('p', $t('datehelp'));
-    echo html_writer::label($t('timezone'), 'menuzone');
-    echo html_writer::select(array_map('s', $zones), 'zone', $zone->getName(), false, ['class' => 'form-select']);
-    foreach ($cohortids as $cohortid) {
-        echo $OUTPUT->heading(s($cohorts[$cohortid]->name) . " (#$cohortid)", 4);
-        foreach (schedule::STAGES as $stage => $unused) {
-            echo html_writer::start_tag('fieldset', ['class' => 'mb-2']);
-            echo html_writer::tag('legend', $t('stage' . $stage), ['class' => 'h6']);
-            foreach (['open', 'close'] as $field) {
-                $id = "{$field}_{$cohortid}_{$stage}";
-                echo html_writer::label($t($field), $id);
-                echo html_writer::empty_tag('input', ['type' => 'text', 'name' => $id, 'id' => $id, 'required' => 'required',
-                    'size' => 17, 'value' => $entered[$id] ?? '', 'placeholder' => '2027-01-15 09:00', 'class' => 'form-control']);
-            }
-            echo html_writer::end_tag('fieldset');
-        }
-    }
-    foreach ($courseids as $courseid) {
-        echo $OUTPUT->heading(s($courses[$courseid]->fullname), 4);
-        $quizzes = schedule::quizzes($courseid);
-        $options = [0 => $t('auto')];
-        foreach ($quizzes as $cm) {
-            $options[$cm->instance] = s($cm->name) . ' (#' . $cm->id . ($cm->idnumber ? ', ' . s($cm->idnumber) : '') . ')';
-        }
-        foreach (schedule::STAGES as $stage => $unused) {
-            $name = "quiz_{$courseid}_{$stage}";
-            $matched = schedule::match_quiz($quizzes, $stage);
-            $stageoptions = $options;
-            if ($matched) {
-                $stageoptions[0] .= ' — ' . $options[$matched];
-            }
-            $selected = $mapping[$courseid][$stage] ?? 0;
-            echo html_writer::label($t('stage' . $stage), 'menu' . $name);
-            echo html_writer::select($stageoptions, $name, $selected, false, ['class' => 'form-select']);
-        }
-    }
-    $endform($t('preview'));
+    $form->set_data($defaults);
+    $form->display();
 }
 echo $OUTPUT->footer();
