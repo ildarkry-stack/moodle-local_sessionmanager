@@ -1,0 +1,74 @@
+name: Moodle PHPUnit
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  phpunit:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        branch: [MOODLE_500_STABLE, MOODLE_501_STABLE, MOODLE_502_STABLE]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: moodle
+          POSTGRES_PASSWORD: moodle
+          POSTGRES_DB: moodle
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U moodle" --health-interval 10s --health-timeout 5s --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: plugin
+      - uses: actions/checkout@v4
+        with:
+          repository: moodle/moodle
+          ref: ${{ matrix.branch }}
+          path: moodle
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: pgsql, intl, gd, zip, soap, curl, mbstring, sodium, xml, exif
+          ini-values: max_input_vars=5000
+          coverage: none
+      - name: PHP syntax
+        run: find plugin -name '*.php' -print0 | xargs -0 -n1 php -l
+      - name: Configure Moodle
+        working-directory: moodle
+        run: |
+          root=.
+          if [ -d public/local ]; then root=public; fi
+          echo "MOODLE_WEBROOT=$root" >> "$GITHUB_ENV"
+          mkdir -p "$root/local/sessionmanager" "$RUNNER_TEMP/moodledata" "$RUNNER_TEMP/phpunitdata"
+          cp -a ../plugin/. "$root/local/sessionmanager/"
+          cat > config.php <<'PHP'
+          <?php
+          unset($CFG);
+          global $CFG;
+          $CFG = new stdClass();
+          $CFG->dbtype = 'pgsql';
+          $CFG->dblibrary = 'native';
+          $CFG->dbhost = '127.0.0.1';
+          $CFG->dbname = 'moodle';
+          $CFG->dbuser = 'moodle';
+          $CFG->dbpass = 'moodle';
+          $CFG->prefix = 'mdl_';
+          $CFG->dboptions = ['dbport' => 5432];
+          $CFG->wwwroot = 'http://localhost';
+          $CFG->dataroot = getenv('RUNNER_TEMP') . '/moodledata';
+          $CFG->admin = 'admin';
+          $CFG->directorypermissions = 02777;
+          $CFG->phpunit_prefix = 'phpu_';
+          $CFG->phpunit_dataroot = getenv('RUNNER_TEMP') . '/phpunitdata';
+          require_once(__DIR__ . (is_dir(__DIR__ . '/public/local') ? '/public' : '') . '/lib/setup.php');
+          PHP
+          composer install --no-interaction --prefer-dist
+      - name: Initialise and run plugin tests
+        working-directory: moodle
+        run: |
+          php "$MOODLE_WEBROOT/admin/tool/phpunit/cli/init.php"
+          vendor/bin/phpunit --testsuite local_sessionmanager_testsuite

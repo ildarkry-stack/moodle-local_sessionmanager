@@ -1,0 +1,256 @@
+<?php
+// This file is part of Moodle - https://moodle.org/.
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License, version 3 or later.
+// See LICENSE for details.
+
+namespace local_sessionmanager;
+
+use DateTimeZone;
+use advanced_testcase;
+use moodle_exception;
+
+/**
+ * Exercises native quiz overrides against Moodle data.
+ *
+ * @covers \local_sessionmanager\schedule
+ */
+final class schedule_test extends advanced_testcase {
+    /** Prepare two independent cohorts synchronised into each selected course. */
+    private function fixture(int $coursecount = 1): array {
+        global $CFG, $DB;
+        require_once($CFG->dirroot . '/cohort/lib.php');
+        require_once($CFG->dirroot . '/group/lib.php');
+        require_once($CFG->dirroot . '/mod/quiz/locallib.php');
+        $this->resetAfterTest();
+        $this->preventResetByRollback();
+        $this->setAdminUser();
+        $enabled = explode(',', $CFG->enrol_plugins_enabled);
+        $enabled[] = 'cohort';
+        set_config('enrol_plugins_enabled', implode(',', array_unique($enabled)));
+        $generator = $this->getDataGenerator();
+        $students = [$generator->create_user(), $generator->create_user(), $generator->create_user()];
+        $cohorts = [$generator->create_cohort(), $generator->create_cohort()];
+        $courses = $groups = $quizzes = $windows = [];
+        $now = time();
+        foreach ($cohorts as $index => $cohort) {
+            cohort_add_member($cohort->id, $students[$index]->id);
+            foreach (schedule::STAGES as $stage => $unused) {
+                $open = $now + 3600 * ($stage + $index * 5);
+                $windows[$cohort->id][$stage] = [$open, $open + 1800];
+            }
+        }
+        for ($i = 0; $i < $coursecount; $i++) {
+            $course = $generator->create_course(['enablecompletion' => 1]);
+            $courses[] = (int) $course->id;
+            foreach ($cohorts as $cohort) {
+                $group = $generator->create_group(['courseid' => $course->id]);
+                enrol_get_plugin('cohort')->add_instance($course, [
+                    'status' => ENROL_INSTANCE_ENABLED, 'customint1' => $cohort->id, 'customint2' => $group->id,
+                    'roleid' => $DB->get_field('role', 'id', ['shortname' => 'student'], MUST_EXIST),
+                ]);
+                $groups[$course->id][$cohort->id] = $group;
+            }
+            $generator->enrol_user($students[2]->id, $course->id, 'student');
+            foreach (['Итоговый тест', 'ИТОГОВЫЙ ТЕСТ. ПЕРЕСДАЧА 1', 'Итоговый тест — Пересдача 2'] as $index => $name) {
+                $quizzes[$course->id][$index + 1] = $generator->create_module('quiz', [
+                    'course' => $course->id, 'name' => $name,
+                    'timeopen' => $now - 7200, 'timeclose' => $now - 3600,
+                    'attempts' => 2, 'timelimit' => 600,
+                ]);
+            }
+        }
+        $spec = [array_map('intval', array_column($cohorts, 'id')), $courses, [], $windows];
+        return [$spec, $groups, $quizzes, $students];
+    }
+
+    public function test_schedule_across_courses_and_rollback_preserves_personal_override(): void {
+        global $DB;
+        [$spec, $groups, $quizzes, $students] = $this->fixture(2);
+        [$cohortids, $courses, , $windows] = $spec;
+        $firstquiz = $quizzes[$courses[0]][1];
+        $settings = \mod_quiz\quiz_settings::create($firstquiz->id);
+        $personalid = $settings->get_override_manager()->save_override([
+            'userid' => $students[0]->id, 'attempts' => 3,
+        ]);
+        $personal = $DB->get_record('quiz_overrides', ['id' => $personalid], '*', MUST_EXIST);
+        $base = $DB->get_record('quiz', ['id' => $firstquiz->id], '*', MUST_EXIST);
+        $cm = get_coursemodule_from_instance('quiz', $firstquiz->id, $courses[0], false, MUST_EXIST);
+        $gradeitem = $DB->get_record('grade_items', [
+            'itemmodule' => 'quiz', 'iteminstance' => $firstquiz->id, 'courseid' => $courses[0],
+        ], '*', MUST_EXIST);
+        $sink = $this->redirectEvents();
+        $plan = schedule::plan(...$spec);
+        $this->assertCount(12, $plan);
+        $this->assertSame(1, $plan[0]['personal']);
+        $batch = schedule::apply($spec, $plan, 'Europe/Moscow');
+        $this->assertGreaterThan(0, $batch);
+        $groupid = $groups[$courses[0]][$cohortids[0]]->id;
+        $group = $DB->get_record('quiz_overrides', ['quiz' => $firstquiz->id, 'groupid' => $groupid], '*', MUST_EXIST);
+        $this->assertSame($windows[$cohortids[0]][1][0], (int) $group->timeopen);
+        $this->assertNull($group->attempts);
+        $this->assertNull($group->timelimit);
+        $this->assertTrue($DB->record_exists('event', [
+            'modulename' => 'quiz', 'instance' => $firstquiz->id, 'groupid' => $groupid,
+        ]));
+        $this->assertContains('\\mod_quiz\\event\\group_override_created', array_column($sink->get_events(), 'eventname'));
+        $this->assertEquals($base, $DB->get_record('quiz', ['id' => $firstquiz->id]));
+        $this->assertEquals($cm, get_coursemodule_from_instance('quiz', $firstquiz->id, $courses[0], false, MUST_EXIST));
+        $this->assertEquals($gradeitem, $DB->get_record('grade_items', ['id' => $gradeitem->id]));
+        $this->assertEquals($personal, $DB->get_record('quiz_overrides', ['id' => $personalid]));
+        foreach ($students as $index => $student) {
+            $effective = quiz_update_effective_access(clone $base, $student->id);
+            $expected = $index < 2 ? $windows[$cohortids[$index]][1][1] : (int) $base->timeclose;
+            $this->assertSame($expected, (int) $effective->timeclose);
+            $this->assertSame($index === 0 ? 3 : 2, (int) $effective->attempts);
+        }
+
+        $changed = $spec;
+        $changed[3][$cohortids[0]][1][1] += 60;
+        $update = schedule::apply($changed, schedule::plan(...$changed), 'Europe/Moscow');
+        $this->assertSame($changed[3][$cohortids[0]][1][1], (int) $DB->get_field('quiz_overrides', 'timeclose', ['id' => $group->id]));
+        schedule::rollback($update);
+        $this->assertEquals($group, $DB->get_record('quiz_overrides', ['id' => $group->id]));
+        schedule::rollback($batch);
+        $this->assertSame(1, $DB->count_records('quiz_overrides'));
+        $this->assertEquals($personal, $DB->get_record('quiz_overrides', ['id' => $personalid]));
+        $this->assertFalse($DB->record_exists('event', [
+            'modulename' => 'quiz', 'instance' => $firstquiz->id, 'groupid' => $groupid,
+        ]));
+        $sink->close();
+    }
+
+    public function test_ambiguous_names_require_manual_mapping(): void {
+        global $DB;
+        [$spec, , $quizzes] = $this->fixture();
+        $courseid = $spec[1][0];
+        $duplicate = $this->getDataGenerator()->create_module('quiz', [
+            'course' => $courseid, 'name' => 'Итоговый тест!',
+        ]);
+        try {
+            schedule::plan(...$spec);
+            $this->fail('Ambiguous match was accepted');
+        } catch (moodle_exception $e) {
+            $this->assertSame('badmatch', $e->errorcode);
+        }
+        $spec[2][$courseid][1] = (int) $quizzes[$courseid][1]->id;
+        $this->assertCount(6, schedule::plan(...$spec));
+        $this->assertFalse($DB->record_exists('quiz_overrides', ['quiz' => $duplicate->id]));
+    }
+
+    public function test_automatic_match_uses_idnumber_and_rejects_conflicts(): void {
+        $quizzes = [
+            1 => (object) ['idnumber' => 'exam', 'name' => 'Контроль знаний'],
+            2 => (object) ['idnumber' => '', 'name' => 'Пересдача'],
+        ];
+        $this->assertSame(1, schedule::match_quiz($quizzes, 1));
+        $quizzes[2]->name = 'Итоговый тест';
+        $this->assertSame(0, schedule::match_quiz($quizzes, 1));
+        $quizzes[2]->idnumber = 'exam';
+        $this->assertSame(0, schedule::match_quiz($quizzes, 1));
+        $quizzes[1]->idnumber = '';
+        $this->assertSame(2, schedule::match_quiz($quizzes, 1));
+    }
+
+    public function test_readiness_lists_each_blocked_course(): void {
+        global $DB;
+        [$spec, , $quizzes] = $this->fixture(2);
+        foreach ($spec[1] as $courseid) {
+            $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$courseid][1]->id]);
+        }
+        $this->assertSame($spec[1], array_keys(schedule::course_issues(...$spec)));
+        $this->assertFalse($DB->record_exists('quiz_overrides'));
+    }
+
+    public function test_membership_overlap_blocks_entire_plan(): void {
+        [$spec, , , $students] = $this->fixture();
+        cohort_add_member($spec[0][1], $students[0]->id);
+        $this->expectExceptionMessage(explode('MARKER', get_string('overlap', schedule::COMPONENT, 'MARKER'))[0]);
+        schedule::plan(...$spec);
+    }
+
+    public function test_membership_drift_rejected(): void {
+        [$spec, $groups, , $students] = $this->fixture();
+        $group = $groups[$spec[1][0]][$spec[0][0]];
+        groups_add_member($group->id, $students[2]->id);
+        $this->expectExceptionMessage(explode('MARKER', get_string('badmembers', schedule::COMPONENT, 'MARKER'))[0]);
+        schedule::plan(...$spec);
+    }
+
+    public function test_unclosed_base_quiz_rejected(): void {
+        global $DB;
+        [$spec, , $quizzes] = $this->fixture();
+        $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$spec[1][0]][1]->id]);
+        $this->expectExceptionMessage(explode('MARKER', get_string('baseopen', schedule::COMPONENT, 'MARKER'))[0]);
+        schedule::plan(...$spec);
+    }
+
+    public function test_ongoing_attempt_blocks_apply_after_preview(): void {
+        global $DB;
+        [$spec, , $quizzes, $students] = $this->fixture();
+        $preview = schedule::plan(...$spec);
+        $course = $spec[1][0];
+        $quiz = $quizzes[$course][1];
+        $context = \context_course::instance($course);
+        $questiongenerator = $this->getDataGenerator()->get_plugin_generator('core_question');
+        $category = $questiongenerator->create_question_category(['contextid' => $context->id]);
+        $question = $questiongenerator->create_question('truefalse', null, ['category' => $category->id]);
+        quiz_add_quiz_question($question->id, $quiz);
+        $attempt = $this->getDataGenerator()->get_plugin_generator('mod_quiz')->create_attempt($quiz->id, $students[0]->id);
+        try {
+            schedule::apply($spec, $preview, 'UTC');
+            $this->fail('A quiz with an ongoing attempt was accepted');
+        } catch (moodle_exception $e) {
+            $this->assertSame('openattempts', $e->errorcode);
+        }
+        $this->assertFalse($DB->record_exists('quiz_overrides'));
+        $this->assertEquals($attempt->timecheckstate, $DB->get_field('quiz_attempts', 'timecheckstate', ['id' => $attempt->id]));
+    }
+
+    public function test_foreign_override_blocks_apply_after_preview(): void {
+        [$spec, $groups, $quizzes] = $this->fixture();
+        $plan = schedule::plan(...$spec);
+        $course = $spec[1][0];
+        $quiz = $quizzes[$course][1];
+        $settings = \mod_quiz\quiz_settings::create($quiz->id);
+        $settings->get_override_manager()->save_override([
+            'groupid' => $groups[$course][$spec[0][0]]->id, 'timeclose' => time() + 1800,
+        ]);
+        $this->expectExceptionMessage(explode('MARKER', get_string('foreignoverride', schedule::COMPONENT, 'MARKER'))[0]);
+        schedule::apply($spec, $plan, 'UTC');
+    }
+
+    public function test_rollback_refuses_externally_edited_override_atomically(): void {
+        global $DB;
+        [$spec] = $this->fixture();
+        $batch = schedule::apply($spec, schedule::plan(...$spec), 'UTC');
+        $changes = $DB->get_records(schedule::CHANGE, ['batchid' => $batch], 'id ASC', '*', 0, 1);
+        $first = reset($changes);
+        $DB->set_field('quiz_overrides', 'attempts', 4, ['id' => $first->overrideid]);
+        try {
+            schedule::rollback($batch);
+            $this->fail('Externally edited override was accepted for rollback');
+        } catch (moodle_exception $e) {
+            $this->assertSame('rollbackconflict', $e->errorcode);
+        }
+        $this->assertSame(6, $DB->count_records('quiz_overrides'));
+        $this->assertSame(0, (int) $DB->get_field(schedule::BATCH, 'timerolledback', ['id' => $batch]));
+        $this->assertSame(4, (int) $DB->get_field('quiz_overrides', 'attempts', ['id' => $first->overrideid]));
+    }
+
+    public function test_date_conversion_and_dst(): void {
+        $moscow = new DateTimeZone('Europe/Moscow');
+        $this->assertSame(schedule::parse_time('2027-01-15 06:00', new DateTimeZone('UTC')),
+            schedule::parse_time('2027-01-15 09:00', $moscow));
+        $berlin = new DateTimeZone('Europe/Berlin');
+        foreach (['2027-02-30 09:00', '2027-03-28 02:30', '2027-10-31 02:30'] as $bad) {
+            try {
+                schedule::parse_time($bad, $berlin);
+                $this->fail('Invalid local date was accepted: ' . $bad);
+            } catch (moodle_exception $e) {
+                $this->assertSame('baddate', $e->errorcode);
+            }
+        }
+    }
+}
