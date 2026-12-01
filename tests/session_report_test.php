@@ -69,14 +69,17 @@ final class session_report_test extends advanced_testcase {
         quiz_add_quiz_question($question->id, $resit);
         \mod_quiz\quiz_settings::create($resit->id)->get_grade_calculator()->recompute_quiz_sumgrades();
         $quizgenerator = $generator->get_plugin_generator('mod_quiz');
+        $this->setUser($second);
         $attempt = $quizgenerator->create_attempt($resit->id, $second->id);
         $DB->update_record('quiz_attempts', (object) [
             'id' => $attempt->id, 'state' => 'finished', 'timefinish' => time(), 'preview' => 0,
         ]);
+        $this->setUser($first);
         $preview = $quizgenerator->create_attempt($resit->id, $first->id);
         $DB->update_record('quiz_attempts', (object) [
             'id' => $preview->id, 'state' => 'finished', 'timefinish' => time(), 'preview' => 1,
         ]);
+        $this->setAdminUser();
         $this->assertEquals($resit->id, session_report::targets($childcourse->id)[2]->instance);
         $this->assertTrue($DB->record_exists('quiz_attempts', [
             'id' => $attempt->id, 'userid' => $second->id, 'quiz' => $resit->id, 'state' => 'finished', 'preview' => 0,
