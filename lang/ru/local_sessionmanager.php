@@ -119,3 +119,7 @@ $string['cohortlookuperror'] = 'Не удалось загрузить груп�
 $string['cohortadd'] = 'Добавить';
 $string['cohortremove'] = 'Убрать';
 $string['cohortadded'] = 'Добавлена группа:';
+$string['findcategory'] = 'Найдите категорию курсов';
+$string['findpreset'] = 'Найдите сохранённый набор';
+$string['pickernomatches'] = 'Подходящих вариантов нет.';
+$string['pickermore'] = 'Показать ещё';

@@ -16,6 +16,7 @@ use local_sessionmanager\form\schedule_form;
 
 admin_externalpage_setup('local_sessionmanager');
 $PAGE->requires->js(new moodle_url('/local/sessionmanager/js/cohort_picker.js'));
+$PAGE->requires->js(new moodle_url('/local/sessionmanager/js/single_picker.js'));
 $url = new moodle_url('/local/sessionmanager/index.php');
 $logurl = new moodle_url('/local/sessionmanager/history.php');
 $t = static fn(string $key, mixed $a = null) => get_string($key, schedule::COMPONENT, $a);
@@ -225,6 +226,38 @@ $endform = static function (string $label): void {
     echo html_writer::tag('button', $label, ['type' => 'submit', 'class' => 'btn btn-primary my-3']);
     echo html_writer::end_tag('form');
 };
+$singlepicker = static function (
+    string $name,
+    string $title,
+    string $placeholder,
+    array $options,
+    int $selected,
+    string $emptyoption = ''
+) use ($t): string {
+    $selectid = 'menu' . $name;
+    $inputid = 'sessionmanager-input-' . $name;
+    $resultsid = 'sessionmanager-results-' . $name;
+    $label = html_writer::label($title, $selectid, false, ['class' => 'fw-bold', 'data-picker-label' => '']);
+    $select = html_writer::select($options, $name, $selected, $emptyoption === '' ? false : [0 => $emptyoption],
+        ['class' => 'form-select', 'data-picker-select' => '']);
+    $input = html_writer::empty_tag('input', [
+        'id' => $inputid, 'type' => 'search', 'class' => 'form-control d-none', 'placeholder' => $placeholder,
+        'autocomplete' => 'off', 'aria-controls' => $resultsid, 'data-picker-input' => '',
+    ]);
+    $list = html_writer::tag('ul', '', [
+        'class' => 'list-group overflow-auto mb-2', 'style' => 'max-height: 18rem', 'data-picker-options' => '',
+        'aria-label' => $title,
+    ]);
+    $status = html_writer::tag('p', '', ['class' => 'mb-2', 'data-picker-status' => '', 'role' => 'status']);
+    $more = html_writer::tag('button', $t('pickermore'), [
+        'class' => 'btn btn-link d-none', 'type' => 'button', 'data-picker-more' => '',
+    ]);
+    $results = html_writer::div($list . $status . $more, 'd-none mt-1', ['id' => $resultsid, 'data-picker-results' => '']);
+    return html_writer::div($label . $select . $input . $results, '', [
+        'data-single-picker' => '', 'data-empty-text' => $t('pickernomatches'),
+        'data-placeholder-option' => $emptyoption === '' ? '' : '0',
+    ]);
+};
 
 echo $OUTPUT->header();
 echo $OUTPUT->heading($t('pluginname'));
@@ -296,26 +329,21 @@ if ($subcategories) {
     $scopeattrs['checked'] = 'checked';
 }
 echo html_writer::div(
-    html_writer::div(html_writer::label($t('category'), 'menucategoryid'), 'col-md-4 col-form-label') .
-    html_writer::div(
-        html_writer::select($categories, 'categoryid', $categoryid, false, ['class' => 'form-select w-auto']) .
-        html_writer::div(html_writer::empty_tag('input', $scopeattrs + ['class' => 'form-check-input']) . ' ' .
-            html_writer::label($t('subcategories'), 'subcategories', false, ['class' => 'form-check-label']), 'form-check mt-2'),
-        'col-md-8'
-    ),
-    'row my-4'
+    $singlepicker('categoryid', $t('category'), $t('findcategory'), $categories, $categoryid) .
+    html_writer::div(html_writer::empty_tag('input', $scopeattrs + ['class' => 'form-check-input']) . ' ' .
+        html_writer::label($t('subcategories'), 'subcategories', false, ['class' => 'form-check-label']), 'form-check mt-2'),
+    'border rounded p-3 my-3'
 );
 echo $OUTPUT->heading($t('selectcohorts'), 3);
 $presets = cohort_preset::options();
 if ($presets) {
-    echo html_writer::label($t('savedpresets'), 'menupresetid');
     echo html_writer::div(
-        html_writer::select(array_map('s', $presets), 'presetid', $presetid ?: $activepreset, [0 => $t('selectpreset')],
-            ['class' => 'form-select w-auto']) .
+        $singlepicker('presetid', $t('savedpresets'), $t('findpreset'), array_map('s', $presets), $presetid ?: $activepreset,
+            $t('selectpreset')) .
         html_writer::tag('button', $t('loadpreset'), [
-            'type' => 'submit', 'name' => 'presetop', 'value' => 'load', 'class' => 'btn btn-secondary',
+            'type' => 'submit', 'name' => 'presetop', 'value' => 'load', 'class' => 'btn btn-secondary mt-2',
         ]),
-        'd-flex flex-wrap gap-2 mb-3'
+        'border rounded p-3 my-3'
     );
 }
 echo html_writer::start_div('', [

@@ -119,3 +119,7 @@ $string['cohortlookuperror'] = 'Could not load groups. Try again or check your l
 $string['cohortadd'] = 'Add';
 $string['cohortremove'] = 'Remove';
 $string['cohortadded'] = 'Added:';
+$string['findcategory'] = 'Find a course category';
+$string['findpreset'] = 'Find a saved set';
+$string['pickernomatches'] = 'No matching options.';
+$string['pickermore'] = 'Show more';
