@@ -1,0 +1,31 @@
+<?php
+// This file is part of Moodle - https://moodle.org/.
+// Licensed under the GNU General Public License, version 3 or later.
+
+defined('MOODLE_INTERNAL') || die();
+
+/**
+ * Upgrade plugin tables, preserving existing batch history.
+ *
+ * @param int $oldversion Previously installed version.
+ * @return bool
+ */
+function xmldb_local_sessionmanager_upgrade(int $oldversion): bool {
+    global $DB;
+
+    if ($oldversion < 2026120103) {
+        $manager = $DB->get_manager();
+        $table = new xmldb_table('local_sessionmanager_preset');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+        $table->add_field('name', XMLDB_TYPE_CHAR, '100', null, XMLDB_NOTNULL);
+        $table->add_field('namekey', XMLDB_TYPE_CHAR, '64', null, XMLDB_NOTNULL);
+        $table->add_field('cohortids', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL);
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('namekeyuniq', XMLDB_INDEX_UNIQUE, ['namekey']);
+        if (!$manager->table_exists($table)) {
+            $manager->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 2026120103, 'local', 'sessionmanager');
+    }
+    return true;
+}

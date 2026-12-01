@@ -9,6 +9,7 @@ require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
 use local_sessionmanager\schedule;
+use local_sessionmanager\cohort_preset;
 use local_sessionmanager\form\schedule_form;
 
 admin_externalpage_setup('local_sessionmanager');
@@ -37,10 +38,26 @@ $categoryid = optional_param('categoryid', 0, PARAM_INT);
 $subcategories = optional_param('subcategories', 0, PARAM_BOOL);
 $review = optional_param('review', 0, PARAM_BOOL);
 $page = max(0, optional_param('page', 0, PARAM_INT));
+$presetid = optional_param('presetid', 0, PARAM_INT);
+$presetname = '';
+$notice = '';
 
 if ($action && data_submitted()) {
     require_sesskey();
     try {
+        if ($action === 'cohorts' && optional_param('presetop', '', PARAM_ALPHA) === 'save') {
+            $presetname = optional_param('presetname', '', PARAM_TEXT);
+            $newid = cohort_preset::create($presetname, $cohortids);
+            unset($SESSION->local_sessionmanager_preview);
+            redirect(new moodle_url($url, [
+                'presetid' => $newid, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
+            ]), $t('presetsaved'));
+        }
+        if ($action === 'cohorts' && optional_param('presetop', '', PARAM_ALPHA) === 'load') {
+            [$cohortids, $missing] = cohort_preset::load($presetid);
+            $notice = $missing ? $t('presetremoved', $missing) : '';
+            unset($SESSION->local_sessionmanager_preview);
+        }
         if ($action === 'apply') {
             $saved = $SESSION->local_sessionmanager_preview ?? null;
             $token = required_param('token', PARAM_ALPHANUM);
@@ -98,6 +115,15 @@ if ($action && data_submitted()) {
             ];
             redirect(new moodle_url($url, ['review' => 1]));
         }
+    } catch (moodle_exception $e) {
+        $error = $e->getMessage();
+    }
+}
+
+if (!$action && !$review && $presetid > 0) {
+    try {
+        [$cohortids, $missing] = cohort_preset::load($presetid);
+        $notice = $missing ? $t('presetremoved', $missing) : '';
     } catch (moodle_exception $e) {
         $error = $e->getMessage();
     }
@@ -170,6 +196,9 @@ echo html_writer::link($logurl, $t('history'));
 if ($error !== '') {
     echo $OUTPUT->notification(s($error), 'error');
 }
+if ($notice !== '') {
+    echo $OUTPUT->notification(s($notice), 'warning');
+}
 if ($issues) {
     echo $OUTPUT->heading($t('readiness'), 3);
     $issuesreport = new html_table();
@@ -224,10 +253,35 @@ echo html_writer::div(
     'row my-4'
 );
 echo $OUTPUT->heading($t('selectcohorts'), 3);
+$presets = cohort_preset::options();
+if ($presets) {
+    echo html_writer::label($t('savedpresets'), 'menupresetid');
+    echo html_writer::div(
+        html_writer::select(array_map('s', $presets), 'presetid', $presetid, [0 => $t('selectpreset')], ['class' => 'form-select w-auto']) .
+        html_writer::tag('button', $t('loadpreset'), [
+            'type' => 'submit', 'name' => 'presetop', 'value' => 'load', 'class' => 'btn btn-secondary',
+        ]),
+        'd-flex flex-wrap gap-2 mb-3'
+    );
+}
 foreach ($cohorts as $cohort) {
     $label = $cohort->name . ' (#' . $cohort->id . ($cohort->idnumber ? ', ' . $cohort->idnumber : '') . ')';
     $check('cohorts', (int) $cohort->id, $label, in_array((int) $cohort->id, $cohortids, true));
 }
+echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($presetname !== '' ? ['open' => 'open'] : []));
+echo html_writer::tag('summary', $t('savepreset'));
+echo html_writer::label($t('presetname'), 'presetname', false, ['class' => 'mt-2']);
+echo html_writer::div(
+    html_writer::empty_tag('input', [
+        'type' => 'text', 'name' => 'presetname', 'id' => 'presetname', 'value' => $presetname,
+        'maxlength' => cohort_preset::NAME_LENGTH, 'class' => 'form-control w-auto',
+    ]) .
+    html_writer::tag('button', $t('savepreset'), [
+        'type' => 'submit', 'name' => 'presetop', 'value' => 'save', 'class' => 'btn btn-secondary',
+    ]),
+    'd-flex flex-wrap gap-2'
+);
+echo html_writer::end_tag('details');
 $endform($t('findcourses'));
 
 if ($cohortids) {

@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/sessionmanager/db" VERSION="20261201" COMMENT="Session manager schedule journal">
+<XMLDB PATH="local/sessionmanager/db" VERSION="20261201" COMMENT="Session manager data">
   <TABLES>
     <TABLE NAME="local_sessionmanager_batch" COMMENT="Applied scheduling batches">
       <FIELDS>
@@ -30,6 +30,16 @@
         <KEY NAME="batchfk" TYPE="foreign" FIELDS="batchid" REFTABLE="local_sessionmanager_batch" REFFIELDS="id"/>
       </KEYS>
       <INDEXES><INDEX NAME="overrideidx" UNIQUE="false" FIELDS="overrideid"/></INDEXES>
+    </TABLE>
+    <TABLE NAME="local_sessionmanager_preset" COMMENT="Named cohort selections for future sessions">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="name" TYPE="char" LENGTH="100" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="namekey" TYPE="char" LENGTH="64" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="cohortids" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS><KEY NAME="primary" TYPE="primary" FIELDS="id"/></KEYS>
+      <INDEXES><INDEX NAME="namekeyuniq" UNIQUE="true" FIELDS="namekey"/></INDEXES>
     </TABLE>
   </TABLES>
 </XMLDB>
