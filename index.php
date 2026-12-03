@@ -10,6 +10,7 @@ require_once($CFG->libdir . '/adminlib.php');
 
 use local_sessionmanager\schedule;
 use local_sessionmanager\apply_queue;
+use local_sessionmanager\readiness;
 use local_sessionmanager\cohort_preset;
 use local_sessionmanager\cohort_picker;
 use local_sessionmanager\csv_import;
@@ -50,6 +51,11 @@ $notice = '';
 $success = '';
 $query = optional_param('cohortquery', '', PARAM_TEXT);
 $grouppage = max(0, optional_param('grouppage', 0, PARAM_INT));
+$selectiontoken = optional_param('selection', '', PARAM_ALPHANUM);
+$selection = readiness::selection($selectiontoken);
+if ($selection && !$action && !$review) {
+    [$cohortids, $courseids, $categoryid, $subcategories, $activepreset] = $selection['scope'];
+}
 
 if ($action && data_submitted()) {
     require_sesskey();
@@ -189,6 +195,13 @@ if ($scope) {
     $courses = array_filter($courses, static fn($course) => in_array((int) $course->category, $scope, true));
 }
 $courseids = array_values(array_intersect($courseids, array_keys($courses)));
+if ($courseids && !$review && $action === 'courses' && data_submitted()) {
+    $selectiontoken = bin2hex(random_bytes(24));
+    $selection = [
+        'token' => $selectiontoken, 'scope' => [$cohortids, $courseids, $categoryid, $subcategories, $activepreset],
+    ];
+    $SESSION->local_sessionmanager_readiness = $selection;
+}
 
 $startform = static function (string $step) use ($url, $categoryid, $subcategories, $activepreset): void {
     $attributes = ['method' => 'post', 'action' => $url->out_omit_querystring()];
@@ -519,6 +532,13 @@ if ($cohortids) {
 }
 
 if ($courseids) {
+    echo html_writer::tag('div', '', ['id' => 'schedule-configuration']);
+    if ($selection && !$review && (!$action || $action === 'courses')) {
+        echo html_writer::link(
+            new moodle_url('/local/sessionmanager/readiness.php', ['selection' => $selectiontoken]),
+            $t('readiness_before_dates'), ['class' => 'btn btn-outline-primary my-2']
+        );
+    }
     echo html_writer::start_tag('details', ['class' => 'my-3'] + ($action === 'importdates' ? ['open' => 'open'] : []));
     echo html_writer::tag('summary', $t('importdates'));
     echo html_writer::tag('p', $t($activepreset ? 'importsetdateshelp' : 'importcohortdateshelp'));

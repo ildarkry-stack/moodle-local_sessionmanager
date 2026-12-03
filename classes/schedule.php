@@ -110,7 +110,7 @@ final class schedule {
     }
 
     /** Validate all selected cohort-course pairs and prepare the exact rows for confirmation. */
-    public static function plan(array $cohortids, array $courseids, array $mapping, array $windows): array {
+    public static function plan(array $cohortids, array $courseids, array $mapping, ?array $windows, int $checkstage = 0): array {
         global $DB;
         require_capability('moodle/site:config', \context_system::instance());
         $courseids = array_values(array_unique($courseids));
@@ -120,12 +120,17 @@ final class schedule {
         $rows = [];
         $covered = [];
         $now = time();
-        $stages = array_intersect_key(self::STAGES, $windows[reset($cohortids)] ?? []);
+        $stages = $windows === null
+            ? ($checkstage ? array_intersect_key(self::STAGES, [$checkstage => true]) : self::STAGES)
+            : array_intersect_key(self::STAGES, $windows[reset($cohortids)] ?? []);
         if (!$stages) {
             throw new moodle_exception('nostages', self::COMPONENT);
         }
-        foreach ($cohortids as $cohortid) {
-            $DB->get_record('cohort', ['id' => $cohortid], 'id', MUST_EXIST);
+        $cohorts = $cohortids ? $DB->get_records_list('cohort', 'id', $cohortids, '', 'id,name') : [];
+        if (count($cohorts) !== count($cohortids)) {
+            throw new moodle_exception('stale', self::COMPONENT);
+        }
+        foreach ($windows === null ? [] : $cohortids as $cohortid) {
             foreach ($stages as $stage => $unused) {
                 [$open, $close] = $windows[$cohortid][$stage] ?? [0, 0];
                 if ($open <= 0 || $close <= $open || $close <= $now) {
@@ -136,6 +141,7 @@ final class schedule {
         $instances = self::instances($cohortids);
         foreach ($courseids as $courseid) {
             $course = get_course($courseid);
+            $enrolurl = new \moodle_url('/enrol/instances.php', ['id' => $courseid]);
             $pairs = [];
             $occupied = [];
             foreach ($instances as $instance) {
@@ -144,21 +150,24 @@ final class schedule {
                 }
                 $cohortid = (int) $instance->customint1;
                 $groupid = (int) $instance->customint2;
-                $label = "$course->shortname / cohort #$cohortid / group #$groupid";
-                if (isset($pairs[$cohortid]) || !$groupid || isset($occupied[$groupid])) {
-                    throw new moodle_exception('badsync', self::COMPONENT, '', $label);
+                $label = "$course->shortname / " . $cohorts[$cohortid]->name . " (#$cohortid)";
+                if (!$groupid) {
+                    throw new moodle_exception('readiness_no_group', self::COMPONENT, $enrolurl->out(false), $label);
+                }
+                if (isset($pairs[$cohortid]) || isset($occupied[$groupid])) {
+                    throw new moodle_exception('badsync', self::COMPONENT, $enrolurl->out(false), $label);
                 }
                 $group = $DB->get_record('groups', ['id' => $groupid, 'courseid' => $courseid]);
                 if (!$group || !self::exclusive_sync($courseid, $groupid)) {
-                    throw new moodle_exception('badsync', self::COMPONENT, '', $label);
+                    throw new moodle_exception('badsync', self::COMPONENT, $enrolurl->out(false), $label);
                 }
-                $members = self::validate_members($instance, $label, $now);
+                $members = self::validate_members($instance, $label, $now, $enrolurl->out(false));
                 $pairs[$cohortid] = [$group, $members];
                 $occupied[$groupid] = true;
                 $covered[$cohortid] = true;
             }
             if (!$pairs) {
-                throw new moodle_exception('badsync', self::COMPONENT, '', $course->shortname);
+                throw new moodle_exception('readiness_no_sync', self::COMPONENT, $enrolurl->out(false), $course->shortname);
             }
 
             // Other cohorts can affect the schedule if their sync groups overlap these groups.
@@ -166,12 +175,13 @@ final class schedule {
                 "courseid = ? AND enrol = ? AND customint2 > 0", [$courseid, 'cohort']);
             $matched = [];
             $quizzes = self::quizzes($courseid);
-            foreach ($stages as $stage => $name) {
+            foreach (array_keys($stages) as $stage) {
                 $id = $mapping[$courseid][$stage] ?? 0;
                 if (!$id) {
                     $id = self::match_quiz($quizzes, $stage, $mapping['idnumbers'][$stage] ?? null);
                 }
                 if (!isset($quizzes[$id]) || isset($matched[$id])) {
+                    $name = get_string('stage' . $stage, self::COMPONENT);
                     throw new moodle_exception('badmatch', self::COMPONENT, '', "$course->shortname / $name");
                 }
                 $matched[$id] = true;
@@ -179,15 +189,18 @@ final class schedule {
                 $settings = self::settings((int) $cm->instance);
                 $quiz = $settings->get_quiz();
                 $label = "$course->shortname / $quiz->name";
+                $quizurl = new \moodle_url('/course/modedit.php', ['update' => $cm->id, 'return' => 1]);
                 if (!$quiz->timeclose || $quiz->timeclose > $now) {
-                    throw new moodle_exception('baseopen', self::COMPONENT, '', $label);
+                    throw new moodle_exception('baseopen', self::COMPONENT, $quizurl->out(false), $label);
                 }
                 $overrides = $DB->get_records('quiz_overrides', ['quiz' => $quiz->id], 'id ASC');
                 $conflictgroups = array_unique(array_merge($syncgroups, array_filter(array_column($overrides, 'groupid'))));
                 foreach ($pairs as $cohortid => [$group, $members]) {
-                    [$open, $close] = $windows[$cohortid][$stage];
-                    if ($open <= $quiz->timeclose || $open === (int) $quiz->timeopen) {
-                        throw new moodle_exception('basedates', self::COMPONENT, '', $label);
+                    if ($windows !== null) {
+                        [$open, $close] = $windows[$cohortid][$stage];
+                        if ($open <= $quiz->timeclose || $open === (int) $quiz->timeopen) {
+                            throw new moodle_exception('basedates', self::COMPONENT, $quizurl->out(false), $label);
+                        }
                     }
                     $groupid = (int) $group->id;
                     if (!$settings->get_override_manager()->can_view_override(
@@ -199,7 +212,12 @@ final class schedule {
                     $existing = array_filter($overrides, static fn($o) => (int) $o->groupid === $groupid);
                     $before = reset($existing) ?: null;
                     if (count($existing) > 1 || ($before && !self::owns($before))) {
-                        throw new moodle_exception('foreignoverride', self::COMPONENT, '', "$label / #$groupid");
+                        $overridesurl = new \moodle_url('/mod/quiz/overrides.php', ['cmid' => $cm->id, 'mode' => 'group']);
+                        throw new moodle_exception('foreignoverride', self::COMPONENT, $overridesurl->out(false),
+                            "$label / $group->name");
+                    }
+                    if ($windows === null) {
+                        continue;
                     }
                     $personal = array_filter($overrides, static fn($o) => isset($members[$o->userid]));
                     $rows[] = [
@@ -227,26 +245,26 @@ final class schedule {
                 }
             }
         }
-        if (!$rows || count($covered) !== count($cohortids)) {
+        if ($windows !== null && (!$rows || count($covered) !== count($cohortids))) {
             throw new moodle_exception('noplans', self::COMPONENT);
         }
         return $rows;
     }
 
     /** Require matching membership, origin and active enrolment for the destination group. */
-    private static function validate_members(\stdClass $instance, string $label, int $now): array {
+    private static function validate_members(\stdClass $instance, string $label, int $now, string $url = ''): array {
         global $DB;
         $expected = $DB->get_records('cohort_members', ['cohortid' => $instance->customint1], 'userid', 'userid');
         $members = $DB->get_records('groups_members', ['groupid' => $instance->customint2], 'userid', 'userid,component,itemid');
         if (array_keys($expected) !== array_keys($members)) {
-            throw new moodle_exception('badmembers', self::COMPONENT, '', $label);
+            throw new moodle_exception('badmembers', self::COMPONENT, $url, $label);
         }
         $enrolled = $DB->get_records_select('user_enrolments',
             'enrolid = ? AND status = ? AND timestart <= ? AND (timeend = 0 OR timeend > ?)',
             [$instance->id, ENROL_USER_ACTIVE, $now, $now], 'userid', 'userid');
         foreach ($members as $id => $member) {
             if ($member->component !== 'enrol_cohort' || (int) $member->itemid !== (int) $instance->id || !isset($enrolled[$id])) {
-                throw new moodle_exception('badmembers', self::COMPONENT, '', $label);
+                throw new moodle_exception('badmembers', self::COMPONENT, $url, $label);
             }
         }
         return $members;
@@ -280,7 +298,8 @@ final class schedule {
         $settings = quiz_settings::create($quizid);
         $settings->get_override_manager()->require_manage_capability();
         if ($DB->record_exists_select('quiz_attempts', "quiz = ? AND state IN (?, ?)", [$quizid, 'inprogress', 'overdue'])) {
-            throw new moodle_exception('openattempts', self::COMPONENT, '', $settings->get_quiz()->name);
+            $reporturl = new \moodle_url('/mod/quiz/report.php', ['id' => $settings->get_cm()->id]);
+            throw new moodle_exception('openattempts', self::COMPONENT, $reporturl->out(false), $settings->get_quiz()->name);
         }
         return $settings;
     }

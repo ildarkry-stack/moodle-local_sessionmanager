@@ -234,6 +234,24 @@ final class schedule_test extends advanced_testcase {
         $this->assertFalse($DB->record_exists('quiz_overrides', []));
     }
 
+    public function test_readiness_before_dates_reports_a_missing_local_group_and_test_closing(): void {
+        global $DB;
+        [$spec, , $quizzes] = $this->fixture(2);
+        [$cohortids, $courseids] = $spec;
+        $this->assertSame(array_fill_keys($courseids, null), readiness::inspect($cohortids, $courseids, 1));
+        [$first, $second] = $courseids;
+        $DB->set_field('enrol', 'customint2', 0, ['enrol' => 'cohort', 'courseid' => $first, 'customint1' => $cohortids[0]]);
+        $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$second][1]->id]);
+        $issues = readiness::inspect($cohortids, $courseids, 1);
+        $this->assertSame('readiness_no_group', $issues[$first]['code']);
+        $this->assertStringContainsString('/enrol/instances.php?id=' . $first, $issues[$first]['link']);
+        $this->assertStringNotContainsString('group #0', $issues[$first]['message']);
+        $this->assertSame('baseopen', $issues[$second]['code']);
+        $this->assertStringContainsString('/course/modedit.php?update=', $issues[$second]['link']);
+        $this->assertNull(readiness::inspect($cohortids, [$second], 2)[$second]);
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+    }
+
     public function test_exam_only_ignores_disabled_resits(): void {
         global $DB;
         [$spec, , $quizzes] = $this->fixture();

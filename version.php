@@ -8,8 +8,8 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_sessionmanager';
-$plugin->version = 2026120110;
+$plugin->version = 2026120300;
 $plugin->requires = 2025041400;
 $plugin->supported = [500, 502];
 $plugin->maturity = MATURITY_ALPHA;
-$plugin->release = '0.7.0-alpha';
+$plugin->release = '0.7.1-alpha';
