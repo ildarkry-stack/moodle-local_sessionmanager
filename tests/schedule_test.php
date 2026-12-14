@@ -400,7 +400,11 @@ final class schedule_test extends advanced_testcase {
         $this->assertSame('inprogress', $teacherpreview->state);
         $this->assertSame($preview, schedule::plan(...$spec));
 
+        $this->setUser($students[0]);
         $attempt = $this->getDataGenerator()->get_plugin_generator('mod_quiz')->create_attempt($quiz->id, $students[0]->id);
+        $this->assertSame(0, (int) $attempt->preview);
+        $this->assertSame('inprogress', $attempt->state);
+        $this->setAdminUser();
         try {
             schedule::apply($spec, $preview, 'UTC');
             $this->fail('A quiz with an ongoing attempt was accepted');
