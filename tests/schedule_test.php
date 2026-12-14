@@ -226,15 +226,15 @@ final class schedule_test extends advanced_testcase {
 
     public function test_readiness_lists_each_blocked_course(): void {
         global $DB;
-        [$spec, , $quizzes] = $this->fixture(2);
+        [$spec] = $this->fixture(2);
         foreach ($spec[1] as $courseid) {
-            $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$courseid][1]->id]);
+            $DB->set_field('enrol', 'customint2', 0, ['enrol' => 'cohort', 'courseid' => $courseid]);
         }
         $this->assertSame($spec[1], array_keys(schedule::course_issues(...$spec)));
         $this->assertFalse($DB->record_exists('quiz_overrides', []));
     }
 
-    public function test_readiness_before_dates_reports_a_missing_local_group_and_test_closing(): void {
+    public function test_readiness_reports_missing_local_group_and_accepts_quiz_without_closing(): void {
         global $DB;
         [$spec, , $quizzes] = $this->fixture(2);
         [$cohortids, $courseids] = $spec;
@@ -246,9 +246,7 @@ final class schedule_test extends advanced_testcase {
         $this->assertSame('readiness_no_group', $issues[$first]['code']);
         $this->assertStringContainsString('/enrol/instances.php?id=' . $first, $issues[$first]['link']);
         $this->assertStringNotContainsString('group #0', $issues[$first]['message']);
-        $this->assertSame('baseopen', $issues[$second]['code']);
-        $this->assertStringContainsString('/course/modedit.php?update=', $issues[$second]['link']);
-        $this->assertNull(readiness::inspect($cohortids, [$second], 2)[$second]);
+        $this->assertNull($issues[$second]);
         $this->assertSame(0, $DB->count_records('quiz_overrides'));
     }
 
@@ -332,11 +330,55 @@ final class schedule_test extends advanced_testcase {
         schedule::plan(...$spec);
     }
 
-    public function test_unclosed_base_quiz_rejected(): void {
+    public function test_open_base_quizzes_accept_group_dates_and_preserve_inherited_dates_on_rollback(): void {
+        global $DB;
+        [$spec, $groups, $quizzes, $students] = $this->fixture();
+        [[$first, $second], [$courseid], , $windows] = $spec;
+        [$baseopen] = $windows[$first][1];
+        [, $baseclose] = $windows[$second][1];
+        $exam = $quizzes[$courseid][1];
+        $resit = $quizzes[$courseid][2];
+        $DB->update_record('quiz', (object) ['id' => $exam->id, 'timeopen' => $baseopen, 'timeclose' => $baseclose]);
+        $DB->set_field('quiz', 'timeclose', 0, ['id' => $resit->id]);
+        $base = $DB->get_record('quiz', ['id' => $exam->id], '*', MUST_EXIST);
+        $jobid = apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
+        $this->assertTrue(apply_queue::process_next());
+        $job = $DB->get_record(apply_queue::JOB, ['id' => $jobid], '*', MUST_EXIST);
+        $this->assertSame(apply_queue::COMPLETE, $job->status);
+        $batch = (int) $job->batchid;
+        $this->assertEquals($base, $DB->get_record('quiz', ['id' => $exam->id]));
+        $this->assertSame(0, (int) $DB->get_field('quiz', 'timeclose', ['id' => $resit->id]));
+        $this->assertSame(2, $DB->count_records('quiz_overrides', ['quiz' => $resit->id]));
+        $firstgroup = ['quiz' => $exam->id, 'groupid' => $groups[$courseid][$first]->id];
+        $secondgroup = ['quiz' => $exam->id, 'groupid' => $groups[$courseid][$second]->id];
+        $firstoverride = $DB->get_record('quiz_overrides', $firstgroup, '*', MUST_EXIST);
+        $secondoverride = $DB->get_record('quiz_overrides', $secondgroup, '*', MUST_EXIST);
+        $this->assertNull($firstoverride->timeopen);
+        $this->assertNull($secondoverride->timeclose);
+        foreach ([$windows[$first][1], $windows[$second][1], [$baseopen, $baseclose]] as $index => $expected) {
+            $effective = quiz_update_effective_access(clone $base, $students[$index]->id);
+            $this->assertSame($expected, [(int) $effective->timeopen, (int) $effective->timeclose]);
+        }
+
+        $spec[3][$first][1][0] += 60;
+        $spec[3][$second][1][1] += 60;
+        $update = schedule::apply($spec, schedule::plan(...$spec), 'UTC');
+        schedule::rollback($update);
+        $this->assertEquals($firstoverride, $DB->get_record('quiz_overrides', $firstgroup));
+        $this->assertEquals($secondoverride, $DB->get_record('quiz_overrides', $secondgroup));
+        schedule::rollback($batch);
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+    }
+
+    public function test_group_window_identical_to_base_is_reported_in_preview(): void {
         global $DB;
         [$spec, , $quizzes] = $this->fixture();
-        $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$spec[1][0]][1]->id]);
-        $this->expectExceptionMessage(explode('MARKER', get_string('baseopen', schedule::COMPONENT, 'MARKER'))[0]);
+        [[$first], [$courseid], , $windows] = $spec;
+        [$open, $close] = $windows[$first][1];
+        $DB->update_record('quiz', (object) [
+            'id' => $quizzes[$courseid][1]->id, 'timeopen' => $open, 'timeclose' => $close,
+        ]);
+        $this->expectExceptionMessage(explode('MARKER', get_string('samebasedates', schedule::COMPONENT, 'MARKER'))[0]);
         schedule::plan(...$spec);
     }
 

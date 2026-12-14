@@ -190,16 +190,13 @@ final class schedule {
                 $quiz = $settings->get_quiz();
                 $label = "$course->shortname / $quiz->name";
                 $quizurl = new \moodle_url('/course/modedit.php', ['update' => $cm->id, 'return' => 1]);
-                if (!$quiz->timeclose || $quiz->timeclose > $now) {
-                    throw new moodle_exception('baseopen', self::COMPONENT, $quizurl->out(false), $label);
-                }
                 $overrides = $DB->get_records('quiz_overrides', ['quiz' => $quiz->id], 'id ASC');
                 $conflictgroups = array_unique(array_merge($syncgroups, array_filter(array_column($overrides, 'groupid'))));
                 foreach ($pairs as $cohortid => [$group, $members]) {
                     if ($windows !== null) {
                         [$open, $close] = $windows[$cohortid][$stage];
-                        if ($open <= $quiz->timeclose || $open === (int) $quiz->timeopen) {
-                            throw new moodle_exception('basedates', self::COMPONENT, $quizurl->out(false), $label);
+                        if ($open === (int) $quiz->timeopen && $close === (int) $quiz->timeclose) {
+                            throw new moodle_exception('samebasedates', self::COMPONENT, $quizurl->out(false), $label);
                         }
                     }
                     $groupid = (int) $group->id;
@@ -232,8 +229,8 @@ final class schedule {
                         'stage' => $stage,
                         'baseopen' => (int) $quiz->timeopen,
                         'baseclose' => (int) $quiz->timeclose,
-                        'oldopen' => $before ? (int) $before->timeopen : null,
-                        'oldclose' => $before ? (int) $before->timeclose : null,
+                        'oldopen' => isset($before->timeopen) ? (int) $before->timeopen : null,
+                        'oldclose' => isset($before->timeclose) ? (int) $before->timeclose : null,
                         'open' => $open,
                         'close' => $close,
                         'overrideid' => $before ? (int) $before->id : 0,
@@ -342,7 +339,9 @@ final class schedule {
             throw new moodle_exception('stale', self::COMPONENT);
         }
         foreach ($plan as $row) {
-            if ($row['oldopen'] === $row['open'] && $row['oldclose'] === $row['close']) {
+            $open = $row['open'] === $row['baseopen'] ? null : $row['open'];
+            $close = $row['close'] === $row['baseclose'] ? null : $row['close'];
+            if ($row['oldopen'] === $open && $row['oldclose'] === $close) {
                 continue;
             }
             if (!$batchid) {
@@ -368,7 +367,8 @@ final class schedule {
             }
             $id = $manager->save_override($data);
             $saved = $DB->get_record('quiz_overrides', ['id' => $id], '*', MUST_EXIST);
-            if ((int) $saved->timeopen !== $row['open'] || (int) $saved->timeclose !== $row['close']) {
+            if ((isset($saved->timeopen) ? (int) $saved->timeopen : null) !== $open ||
+                    (isset($saved->timeclose) ? (int) $saved->timeclose : null) !== $close) {
                 throw new moodle_exception('stale', self::COMPONENT);
             }
             $DB->insert_record(self::CHANGE, [
@@ -414,14 +414,18 @@ final class schedule {
                         self::fingerprint($row) !== $change->fingerprint) {
                     throw new moodle_exception('rollbackconflict', self::COMPONENT, '', $change->overrideid);
                 }
-                if ($change->oldopen === null) {
+                if ($change->oldopen === null && $change->oldclose === null) {
                     $manager->delete_overrides([$row]);
                     continue;
                 }
                 // Refuse to restore dates that Moodle would discard as equal to current base dates.
-                if (!$quiz->timeclose || $quiz->timeclose > time() || $change->oldopen <= $quiz->timeclose ||
-                        (int) $change->oldopen === (int) $quiz->timeopen) {
-                    throw new moodle_exception('basedates', self::COMPONENT, '', $quiz->name);
+                $open = isset($change->oldopen) ? (int) $change->oldopen : null;
+                $close = isset($change->oldclose) ? (int) $change->oldclose : null;
+                $effectiveopen = $open ?? (int) $quiz->timeopen;
+                $effectiveclose = $close ?? (int) $quiz->timeclose;
+                if ($open === (int) $quiz->timeopen || $close === (int) $quiz->timeclose ||
+                        ($effectiveclose > 0 && $effectiveclose <= $effectiveopen)) {
+                    throw new moodle_exception('rollbackbasedates', self::COMPONENT, '', $quiz->name);
                 }
                 $instances = array_filter(self::instances([(int) $change->cohortid]),
                     static fn($instance) => (int) $instance->courseid === (int) $change->courseid);
@@ -438,7 +442,7 @@ final class schedule {
                 self::reject_overlap((int) $change->groupid, array_merge($syncgroups, $overridegroups), $quiz->name);
                 $manager->save_override([
                     'id' => (int) $row->id, 'groupid' => (int) $row->groupid,
-                    'timeopen' => (int) $change->oldopen, 'timeclose' => (int) $change->oldclose,
+                    'timeopen' => $open, 'timeclose' => $close,
                 ]);
             }
             $DB->set_field(self::BATCH, 'timerolledback', time(), ['id' => $batchid]);

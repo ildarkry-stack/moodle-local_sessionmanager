@@ -33,7 +33,7 @@ $changehead = array_map($t, ['course', 'cohort', 'group', 'quiz', 'previous', 'n
 $changerows = [];
 if ($batch) {
     $zone = new DateTimeZone($batch->timezone);
-    $time = static fn(int $value) => schedule::format_time($value, $zone);
+    $time = static fn(?int $value) => $value === null ? $t('inheriteddate') : schedule::format_time($value, $zone);
     $sql = 'SELECT ch.*, c.fullname AS coursename, h.name AS cohortname, g.name AS groupname, q.name AS quizname
               FROM {' . schedule::CHANGE . '} ch
          LEFT JOIN {course} c ON c.id = ch.courseid
@@ -48,7 +48,8 @@ if ($batch) {
             $change->cohortname . ' #' . $change->cohortid,
             $change->groupname . ' #' . $change->groupid,
             $change->quizname . ' #' . $change->quizid,
-            $change->oldopen === null ? '' : $time($change->oldopen) . ' → ' . $time($change->oldclose),
+            $change->oldopen === null && $change->oldclose === null
+                ? '' : $time($change->oldopen) . ' → ' . $time($change->oldclose),
             $time($change->newopen) . ' → ' . $time($change->newclose),
         ];
     }

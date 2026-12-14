@@ -360,7 +360,7 @@ if ($rows) {
             s($row['group']) . ' (#' . $row['groupid'] . ', ' . $t('members', $row['members']) . ')',
             s($row['quiz']) . ' — ' . $t('stage' . $row['stage']),
             s(schedule::format_time($row['baseclose'], $zone)),
-            $row['oldopen'] === null ? '—' : s($window($row['oldopen'], $row['oldclose'])),
+            $row['overrideid'] ? s($window($row['oldopen'] ?? $row['baseopen'], $row['oldclose'] ?? $row['baseclose'])) : '—',
         ];
         if (!$activepreset) {
             $cells[] = s($window($row['open'], $row['close']));
