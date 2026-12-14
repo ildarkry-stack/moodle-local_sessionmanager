@@ -294,7 +294,8 @@ final class schedule {
         require_once($CFG->dirroot . '/mod/quiz/locallib.php');
         $settings = quiz_settings::create($quizid);
         $settings->get_override_manager()->require_manage_capability();
-        if ($DB->record_exists_select('quiz_attempts', "quiz = ? AND state IN (?, ?)", [$quizid, 'inprogress', 'overdue'])) {
+        if ($DB->record_exists_select('quiz_attempts', 'quiz = ? AND preview = 0 AND state IN (?, ?)',
+                [$quizid, 'inprogress', 'overdue'])) {
             $reporturl = new \moodle_url('/mod/quiz/report.php', ['id' => $settings->get_cm()->id]);
             throw new moodle_exception('openattempts', self::COMPONENT, $reporturl->out(false), $settings->get_quiz()->name);
         }

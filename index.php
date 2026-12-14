@@ -329,7 +329,9 @@ if ($issues) {
     $issuesreport = new html_table();
     $issuesreport->head = [$t('course'), $t('issue')];
     foreach ($issues as $courseid => $issue) {
-        $issuesreport->data[] = [s($courses[$courseid]->fullname ?? '#' . $courseid), s($issue)];
+        $courseurl = new moodle_url('/course/view.php', ['id' => $courseid]);
+        $coursename = s($courses[$courseid]->fullname ?? '#' . $courseid);
+        $issuesreport->data[] = [html_writer::link($courseurl, $coursename), s($issue)];
     }
     echo html_writer::table($issuesreport);
 }

@@ -382,8 +382,8 @@ final class schedule_test extends advanced_testcase {
         schedule::plan(...$spec);
     }
 
-    public function test_ongoing_attempt_blocks_apply_after_preview(): void {
-        global $DB;
+    public function test_teacher_preview_is_ignored_and_ongoing_student_attempt_blocks_apply(): void {
+        global $DB, $USER;
         [$spec, , $quizzes, $students] = $this->fixture();
         $preview = schedule::plan(...$spec);
         $course = $spec[1][0];
@@ -394,6 +394,12 @@ final class schedule_test extends advanced_testcase {
         $question = $questiongenerator->create_question('truefalse', null, ['category' => $category->id]);
         quiz_add_quiz_question($question->id, $quiz);
         \mod_quiz\quiz_settings::create($quiz->id)->get_grade_calculator()->recompute_quiz_sumgrades();
+        $teacherquiz = \mod_quiz\quiz_settings::create($quiz->id, $USER->id);
+        $teacherpreview = quiz_prepare_and_start_new_attempt($teacherquiz, 1, null);
+        $this->assertSame(1, (int) $teacherpreview->preview);
+        $this->assertSame('inprogress', $teacherpreview->state);
+        $this->assertSame($preview, schedule::plan(...$spec));
+
         $attempt = $this->getDataGenerator()->get_plugin_generator('mod_quiz')->create_attempt($quiz->id, $students[0]->id);
         try {
             schedule::apply($spec, $preview, 'UTC');
