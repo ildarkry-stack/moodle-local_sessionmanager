@@ -199,7 +199,11 @@ if ($review) {
 
 $categories = [0 => get_string('all')] + core_course_category::make_categories_list('', 0, ' / ');
 $scope = [];
-if (isset($categories[$categoryid]) && $categoryid) {
+if ($categoryid && !isset($categories[$categoryid])) {
+    // A deleted category must not silently expand the selection to every course.
+    $scope = [-1];
+    $notice = $t('stale');
+} else if ($categoryid) {
     $category = core_course_category::get($categoryid, MUST_EXIST, true);
     $scope = [$categoryid];
     if ($subcategories) {
