@@ -501,4 +501,17 @@ final class schedule_test extends advanced_testcase {
             $this->assertFalse($DB->record_exists('quiz_overrides', ['quiz' => $quiz->id]));
         }
     }
+
+    /** Summary must track the actual writes, including inherited opening dates. */
+    public function test_preview_summary_after_repeated_application(): void {
+        [$spec] = $this->fixture();
+        $rows = schedule::plan(...$spec);
+        $this->assertSame(6, schedule::summary($rows)['newrows']);
+        schedule::apply($spec, $rows, 'UTC');
+        $this->assertSame(6, schedule::summary(schedule::plan(...$spec))['unchangedrows']);
+        $spec[3][$spec[0][0]][1][1] += 60;
+        $summary = schedule::summary(schedule::plan(...$spec));
+        $this->assertSame(1, $summary['updatedrows']);
+        $this->assertSame(5, $summary['unchangedrows']);
+    }
 }

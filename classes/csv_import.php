@@ -27,8 +27,7 @@ final class csv_import {
     /** Resolve cohort references before saving a preset. */
     public static function cohorts(string $content): array {
         $ids = [];
-        foreach (self::records($content, ['cohort']) as $row => [$reference]) {
-            $id = self::resolve_cohort($reference);
+        foreach (self::resolved($content, ['cohort']) as $row => [$id]) {
             if (!$id || isset($ids[$id])) {
                 throw new \moodle_exception('importcohortrow', schedule::COMPONENT, '', $row);
             }
@@ -41,11 +40,9 @@ final class csv_import {
     public static function windows(string $content, array $cohortids, bool $shared, \DateTimeZone $zone): array {
         $targets = $shared ? [0] : $cohortids;
         $windows = [];
-        $knownrefs = [];
         $stages = array_flip(schedule::STAGE_IDNUMBERS);
-        foreach (self::records($content, ['cohort', 'stage', 'open', 'close']) as $row => [$reference, $stage, $opens, $closes]) {
-            $target = $shared ? ($reference === 'set' ? 0 : null) :
-                ($knownrefs[$reference] ??= self::resolve_cohort($reference));
+        $rows = self::resolved($content, ['cohort', 'stage', 'open', 'close'], $shared);
+        foreach ($rows as $row => [$target, $stage, $opens, $closes]) {
             if (!in_array($target, $targets, true) || !isset($stages[$stage]) || isset($windows[$target][$stages[$stage]])) {
                 throw new \moodle_exception('importschedulerow', schedule::COMPONENT, '', $row);
             }
@@ -108,17 +105,49 @@ final class csv_import {
         }
     }
 
-    /** Resolve an exact Moodle ID number or explicit internal ID (#123). */
-    private static function resolve_cohort(string $reference): ?int {
+    /** Resolve references in bounded chunks while preserving CSV line numbers and order. */
+    private static function resolved(string $content, array $fields, bool $shared = false): \Generator {
+        $chunk = [];
+        foreach (self::records($content, $fields) as $line => $values) {
+            $chunk[$line] = $values;
+            if (count($chunk) === 250) {
+                yield from self::resolve_chunk($chunk, $shared);
+                $chunk = [];
+            }
+        }
+        if ($chunk) {
+            yield from self::resolve_chunk($chunk, $shared);
+        }
+    }
+
+    /** At most two queries per chunk. Only exact, unambiguous ID numbers are accepted. */
+    private static function resolve_chunk(array $chunk, bool $shared): \Generator {
         global $DB;
-        if ($reference === '') {
-            return null;
+        $lookups = [];
+        $matches = [];
+        if (!$shared) {
+            foreach ($chunk as [$ref]) {
+                if (preg_match('/^#([1-9][0-9]*)$/D', $ref, $parts)) {
+                    $lookups['id'][$ref] = (int)$parts[1];
+                } else if ($ref !== '') {
+                    $lookups['idnumber'][$ref] = $ref;
+                }
+            }
+            foreach ($lookups as $field => $values) {
+                $records = $DB->get_records_list('cohort', $field, array_values($values), '', 'id,idnumber');
+                foreach ($records as $record) {
+                    $ref = $field === 'id' ? '#' . $record->id : (string)$record->idnumber;
+                    if (isset($values[$ref])) {
+                        $matches[$ref][] = (int)$record->id;
+                    }
+                }
+            }
         }
-        if (preg_match('/^#([1-9][0-9]*)$/D', $reference, $match)) {
-            return $DB->record_exists('cohort', ['id' => (int) $match[1]]) ? (int) $match[1] : null;
+        foreach ($chunk as $line => $values) {
+            $ref = $values[0];
+            $values[0] = $shared ? ($ref === 'set' ? 0 : null) :
+                (count($matches[$ref] ?? []) === 1 ? $matches[$ref][0] : null);
+            yield $line => $values;
         }
-        $matches = $DB->get_records('cohort', ['idnumber' => $reference], 'id ASC', 'id,idnumber');
-        $matches = array_filter($matches, static fn($record) => $record->idnumber === $reference);
-        return count($matches) === 1 ? (int) key($matches) : null;
     }
 }

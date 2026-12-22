@@ -37,4 +37,15 @@ final class terms_test extends \advanced_testcase {
         $this->assertSame([3], array_keys($result[4052]['numbers']));
         $this->assertSame([], terms::group([], $links, $states));
     }
+
+    /** A duplicate link must not inflate counts and old disconnected history must not appear. */
+    public function test_overview_counts_active_courses_once(): void {
+        $links = [];
+        foreach ([11, 12, 12, 13] as $course) {
+            $links[] = (object)['courseid' => $course, 'customint1' => 8];
+        }
+        $states = [8 => ['courses' => [11 => 4052, 12 => 4051, 14 => 4052]]];
+        $this->assertSame([8 => ['total' => 3, 'active' => 1, 'missing' => 1]],
+            terms::overview($links, $states, 4052));
+    }
 }

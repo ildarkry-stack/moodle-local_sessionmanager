@@ -63,6 +63,26 @@ final class terms {
         return get_string($key % 2 ? 'springperiod' : 'autumnperiod', schedule::COMPONENT, $year . '/' . ($year + 1));
     }
 
+    /** Count distinct courses once per cohort, ignoring disconnected history. */
+    public static function overview(array $instances, array $states, int $active): array {
+        $seen = [];
+        $counts = [];
+        foreach ($instances as $item) {
+            $id = (int)$item->customint1;
+            $cid = (int)$item->courseid;
+            if (isset($seen[$id][$cid])) {
+                continue;
+            }
+            $seen[$id][$cid] = true;
+            $counts[$id] ??= ['total' => 0, 'active' => 0, 'missing' => 0];
+            $period = $states[$id]['courses'][$cid] ?? 0;
+            $counts[$id]['total']++;
+            $counts[$id]['active'] += (int)($period === $active);
+            $counts[$id]['missing'] += (int)!$period;
+        }
+        return $counts;
+    }
+
     /** Administrative choices only. Student sections are derived from visible courses. */
     public static function options(): array {
         $now = self::period(time());

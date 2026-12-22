@@ -70,4 +70,12 @@ final class csv_import_test extends advanced_testcase {
             $this->assertSame('importgrid', $e->errorcode);
         }
     }
+
+    /** A group referenced by both forms of ID must not appear twice. */
+    public function test_duplicate_aliases_are_rejected(): void {
+        $this->resetAfterTest();
+        $group = $this->getDataGenerator()->create_cohort(['idnumber' => 'GROUP-A']);
+        $this->expectException(\moodle_exception::class);
+        csv_import::cohorts("cohort\nGROUP-A\n#" . $group->id);
+    }
 }

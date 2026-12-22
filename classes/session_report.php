@@ -59,7 +59,7 @@ final class session_report {
         $rows = [];
         foreach (enrol_get_my_courses('showgrades', 'fullname ASC') as $course) {
             $context = \context_course::instance($course->id);
-            if (!is_enrolled($context, $USER, '', true)) {
+            if (empty($course->visible) || !is_enrolled($context, $USER, '', true)) {
                 continue;
             }
             $targets = self::targets((int) $course->id);

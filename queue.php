@@ -5,6 +5,7 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
+use local_sessionmanager\interface_view;
 use local_sessionmanager\apply_queue;
 use local_sessionmanager\schedule;
 
@@ -28,16 +29,21 @@ $progress = static fn(stdClass $job) => $t('queue_progress', (object) [
 ]);
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading($t('queue_title'));
-echo html_writer::link(new moodle_url('/local/sessionmanager/index.php'), $t('pluginname'));
+echo interface_view::open('queue', $t('queue_title'));
 if ($job) {
-    echo ' · ' . html_writer::link($url, $t('queue_title'));
+    echo html_writer::link($url, $t('queue_title'), ['class' => 'btn btn-secondary mb-3']);
     echo $OUTPUT->heading($t('queue_job_number', (int) $job->id), 3);
     echo html_writer::tag('p', $t('queue_status_' . $job->status) . ' — ' . $progress($job));
+    echo html_writer::tag('progress', '', ['max' => max(1, (int)$job->total), 'value' => (int)$job->completed,
+        'aria-label' => $t('queue_progress_title'), 'class' => 'w-100 mb-3']);
     if ($job->status === apply_queue::WAITING) {
         echo html_writer::tag('p', $t('queue_waiting_note'));
         echo html_writer::link($joburl, $t('queue_refresh'), ['class' => 'btn btn-secondary me-2']);
-        echo $OUTPUT->single_button(new moodle_url($joburl, ['stop' => 1]), $t('queue_stop'), 'post');
+        echo html_writer::start_tag('details', ['class' => 'mt-3']);
+        echo html_writer::tag('summary', $t('queue_stop'));
+        echo html_writer::tag('p', $t('stopnotice'));
+        echo $OUTPUT->single_button(new moodle_url($joburl, ['stop' => 1]), $t('confirmstop'), 'post');
+        echo html_writer::end_tag('details');
     }
     if ($job->status === apply_queue::FAILED) {
         $course = $DB->get_field('course', 'fullname', ['id' => $job->errorcourse]) ?: '#' . $job->errorcourse;
@@ -67,4 +73,4 @@ if ($job) {
         echo $OUTPUT->paging_bar($count, $page, $pagesize, $url);
     }
 }
-echo $OUTPUT->footer();
+echo html_writer::end_div() . $OUTPUT->footer();

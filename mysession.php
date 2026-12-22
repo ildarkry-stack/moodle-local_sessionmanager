@@ -4,6 +4,7 @@
 
 require_once(__DIR__ . '/../../config.php');
 
+use local_sessionmanager\interface_view;
 use local_sessionmanager\report_view;
 use local_sessionmanager\schedule;
 use local_sessionmanager\terms;
@@ -23,12 +24,7 @@ $all = optional_param('courses', 0, PARAM_BOOL);
 $rows = $all ? [] : session_report::student();
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading($t('my_session'));
-$base = '/local/sessionmanager/mysession.php';
-echo html_writer::div(html_writer::link(new moodle_url($base), $t('my_session'),
-    ['class' => 'btn ' . (!$all ? 'btn-primary' : 'btn-outline-primary')]) . ' ' .
-    html_writer::link(new moodle_url($base, ['courses' => 1]), $t('myterms'),
-    ['class' => 'btn ' . ($all ? 'btn-primary' : 'btn-outline-primary')]), 'mb-3');
+echo interface_view::open($all ? 'myterms' : 'my_session', $t('my_session'));
 if ($all) {
     $courses = enrol_get_my_courses('visible', 'fullname ASC');
 } else {
@@ -37,7 +33,7 @@ if ($all) {
 $sections = terms::student($courses);
 if (!$sections) {
     echo $OUTPUT->notification($t($all ? 'emptyterms' : 'my_session_empty'), 'info');
-    echo $OUTPUT->footer();
+    echo html_writer::end_div() . $OUTPUT->footer();
     return;
 }
 if (!$all) {
@@ -100,4 +96,4 @@ foreach ($sections as $key => $section) {
     echo html_writer::div(html_writer::table($table), 'table-responsive');
     echo '</details>';
 }
-echo $OUTPUT->footer();
+echo html_writer::end_div() . $OUTPUT->footer();

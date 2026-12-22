@@ -5,6 +5,7 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
+use local_sessionmanager\interface_view;
 use local_sessionmanager\cohort_picker;
 
 use local_sessionmanager\schedule;
@@ -85,12 +86,11 @@ if ($id && data_submitted()) {
     redirect($url, get_string('changessaved'), null, \core\output\notification::NOTIFY_SUCCESS);
 }
 echo $OUTPUT->header();
-echo $OUTPUT->heading($t('termboard'));
-echo html_writer::link(new moodle_url('/local/sessionmanager/index.php'), $t('pluginname'));
+echo interface_view::open('terms', $t('termboard'));
 if (!$id) {
     [$groups, $count, $page] = cohort_picker::search($q, $page);
     [$autumn, $spring] = terms::boundaries();
-    echo '<form method="post" class="card p-3 my-3"><input type="hidden" name="sesskey" value="' . sesskey() . '">';
+    echo '<form method="post" class="lsm-box lsm-calendar"><input type="hidden" name="sesskey" value="' . sesskey() . '">';
     echo $OUTPUT->heading($t('globalperiods') . ' · ' . terms::label($active), 4);
     echo html_writer::tag('p', $t('periodhelp'));
     foreach (['autumn' => $autumn, 'spring' => $spring] as $field => $value) {
@@ -98,17 +98,30 @@ if (!$id) {
             '" value="' . s($value) . '" maxlength="5"></label>';
     }
     echo '<div><button class="btn btn-primary">' . get_string('savechanges') . '</button></div></form>';
-    echo '<form method="get" class="my-3 d-flex"><input class="form-control" name="q" value="' . s($q) .
+    echo '<form method="get" class="my-3 d-flex gap-2"><input class="form-control" name="q" value="' . s($q) .
         '" aria-label="' . s($t('cohortsearch')) . '" placeholder="' . s($t('cohortsearch')) . '">' .
         '<button class="btn btn-primary">' . get_string('search') . '</button></form>';
+    $groupids = array_keys($groups);
+    $counts = terms::overview(schedule::instances($groupids), terms::load($groupids), $active);
+    $table = new html_table();
+    $table->head = [$t('cohort'), terms::label($active), $t('termunset'), $t('totalcourses')];
     foreach ($groups as $g) {
-        echo html_writer::link(new moodle_url($base, ['id' => $g->id]),
-            s(cohort_picker::label($g)), ['class' => 'list-group-item list-group-item-action']);
+        $countrow = $counts[$g->id] ?? ['active' => 0, 'missing' => 0, 'total' => 0];
+        $link = new moodle_url($base, ['id' => $g->id]);
+        $table->data[] = [
+            html_writer::link($link, s(cohort_picker::label($g))),
+            $countrow['active'],
+            $countrow['missing'] ? html_writer::link($link, (string)$countrow['missing'],
+                ['class' => 'badge bg-warning text-dark']) : '0',
+            $countrow['total'],
+        ];
     }
+    echo $groups ? html_writer::div(html_writer::table($table), 'table-responsive') :
+        $OUTPUT->notification($t('cohortnomatches'), 'info');
     echo $OUTPUT->paging_bar($count, $page, cohort_picker::PAGE_SIZE, new moodle_url($base, ['q' => $q]));
 } else {
     $state = terms::load([$id])[$id] ?? terms::EMPTYDATA;
-    echo ' · ' . html_writer::link(new moodle_url($base), $t('selectcohorts'));
+    echo html_writer::link(new moodle_url($base), $t('selectcohorts'), ['class' => 'btn btn-secondary mb-3']);
     echo $OUTPUT->heading(s(cohort_picker::label($group)) . ' · ' . $options[$active], 3);
     echo '<form method="post" action="' . $url->out() . '"><input type="hidden" name="sesskey" value="' . sesskey() .
         '"><input type="hidden" name="revision" value="' . $state['revision'] . '">';
@@ -130,6 +143,12 @@ if (!$id) {
         $columns[$state['courses'][$course->id] ?? 0][] = $course;
     }
     krsort($columns);
+    // Keep active, assigned and recent periods handy. Full history remains available on request.
+    $allperiods = optional_param('allperiods', false, PARAM_BOOL);
+    $choices = $allperiods ? $options : array_intersect_key($options, $columns + array_flip(range($active - 12, $active + 2)));
+    echo html_writer::link(new moodle_url($base, ['id' => $id, 'allperiods' => (int)!$allperiods]),
+        $t($allperiods ? 'recentperiods' : 'allperiods'), ['class' => 'btn btn-secondary mb-2']);
+
     echo '<input id="termsearch" class="form-control mb-3" type="search" aria-label="' . s($t('find_courses')) .
         '" placeholder="' . s($t('find_courses')) . '"><div class="row">';
     foreach ($columns as $n => $list) {
@@ -140,7 +159,7 @@ if (!$id) {
             $cid = $course->id;
             echo '<div class="card p-2 mb-2" draggable="true" data-subject><strong>' . s($course->fullname) .
                 '</strong><small>#' . $cid . ' · ' . userdate($dates[$cid], '%d.%m.%Y', core_date::get_server_timezone()) .
-                '</small>' . html_writer::select($options, "move[$cid]", $n, false, ['aria-label' => $course->fullname]);
+                '</small>' . html_writer::select($choices, "move[$cid]", $n, false, ['aria-label' => $course->fullname]);
             if (!empty($state['manual'][$cid])) {
                 echo '<label><input type="checkbox" name="resetauto[' . $cid . ']" value="1"> ' . $t('termreset') . '</label>';
             }
@@ -160,4 +179,4 @@ if (!$id) {
         echo '</details>';
     }
 }
-echo $OUTPUT->footer();
+echo html_writer::end_div() . $OUTPUT->footer();
