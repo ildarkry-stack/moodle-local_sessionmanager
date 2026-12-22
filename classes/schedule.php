@@ -95,7 +95,7 @@ final class schedule {
     /** Collect the first blocking issue in each course for the read-only readiness report. */
     public static function course_issues(array $cohortids, array $courseids, array $mapping, array $windows): array {
         $links = [];
-        foreach (self::instances($cohortids) as $instance) {
+        foreach (terms::filter(self::instances($cohortids), $mapping['term'] ?? -1) as $instance) {
             $links[$instance->courseid][(int) $instance->customint1] = (int) $instance->customint1;
         }
         $issues = [];
@@ -138,7 +138,7 @@ final class schedule {
                 }
             }
         }
-        $instances = self::instances($cohortids);
+        $instances = terms::filter(self::instances($cohortids), $mapping['term'] ?? -1);
         foreach ($courseids as $courseid) {
             $course = get_course($courseid);
             $enrolurl = new \moodle_url('/enrol/instances.php', ['id' => $courseid]);
@@ -162,7 +162,7 @@ final class schedule {
                     throw new moodle_exception('badsync', self::COMPONENT, $enrolurl->out(false), $label);
                 }
                 $members = self::validate_members($instance, $label, $now, $enrolurl->out(false));
-                $pairs[$cohortid] = [$group, $members];
+                $pairs[$cohortid] = [$group, $members, $instance->semester ?? null];
                 $occupied[$groupid] = true;
                 $covered[$cohortid] = true;
             }
@@ -192,7 +192,7 @@ final class schedule {
                 $quizurl = new \moodle_url('/course/modedit.php', ['update' => $cm->id, 'return' => 1]);
                 $overrides = $DB->get_records('quiz_overrides', ['quiz' => $quiz->id], 'id ASC');
                 $conflictgroups = array_unique(array_merge($syncgroups, array_filter(array_column($overrides, 'groupid'))));
-                foreach ($pairs as $cohortid => [$group, $members]) {
+                foreach ($pairs as $cohortid => [$group, $members, $semester]) {
                     if ($windows !== null) {
                         [$open, $close] = $windows[$cohortid][$stage];
                         if ($open === (int) $quiz->timeopen && $close === (int) $quiz->timeclose) {
@@ -217,7 +217,7 @@ final class schedule {
                         continue;
                     }
                     $personal = array_filter($overrides, static fn($o) => isset($members[$o->userid]));
-                    $rows[] = [
+                    $rows[] = (isset($semester) ? ['semester' => $semester] : []) + [
                         'courseid' => $courseid,
                         'course' => $course->fullname,
                         'cohortid' => $cohortid,

@@ -14,6 +14,7 @@ use local_sessionmanager\readiness;
 use local_sessionmanager\cohort_preset;
 use local_sessionmanager\cohort_picker;
 use local_sessionmanager\csv_import;
+use local_sessionmanager\terms;
 use local_sessionmanager\form\schedule_form;
 
 admin_externalpage_setup('local_sessionmanager');
@@ -35,6 +36,12 @@ $sitezone = core_date::get_server_timezone();
 $zones[$sitezone] ??= $sitezone;
 $zoneid = optional_param('zone', $sitezone, PARAM_RAW_TRIMMED);
 $zone = new DateTimeZone(isset($zones[$zoneid]) ? $zoneid : $sitezone);
+$term = optional_param('term', 0, PARAM_INT);
+$termoptions = [0 => $t('termcurrent'), -1 => $t('termall')];
+$termoptions += terms::options();
+if (!isset($termoptions[$term])) {
+    throw new moodle_exception('termerror', schedule::COMPONENT);
+}
 $mapping = [];
 $entered = [];
 $enabled = [1];
@@ -55,6 +62,7 @@ $selectiontoken = optional_param('selection', '', PARAM_ALPHANUM);
 $selection = readiness::selection($selectiontoken);
 if ($selection && !$action && !$review) {
     [$cohortids, $courseids, $categoryid, $subcategories, $activepreset] = $selection['scope'];
+    $term = $selection['term'] ?? 0;
 }
 
 if ($action && data_submitted()) {
@@ -135,6 +143,7 @@ if ($action && data_submitted()) {
                 }
             }
             $windows = schedule_form::expand_windows($windows, $cohortids, (bool) $activepreset);
+            $mapping['term'] = $term;
             $spec = [$cohortids, $courseids, $mapping, $windows];
             try {
                 $rows = schedule::plan(...$spec);
@@ -185,10 +194,12 @@ if (isset($categories[$categoryid]) && $categoryid) {
 $cohorts = $cohortids ? $DB->get_records_list('cohort', 'id', $cohortids, 'name, id', 'id,name,idnumber') : [];
 $cohortids = array_values(array_intersect($cohortids, array_keys($cohorts)));
 [$cohortresults, $cohortcount, $grouppage] = cohort_picker::search($query, $grouppage);
-$instances = schedule::instances($cohortids);
+$term = $mapping['term'] ?? $term;
+$instances = terms::filter(schedule::instances($cohortids), $term);
 $courselinks = [];
 foreach ($instances as $instance) {
-    $courselinks[$instance->courseid][$instance->customint1] = $cohorts[$instance->customint1]->name;
+    $courselinks[$instance->courseid][$instance->customint1] = $cohorts[$instance->customint1]->name .
+        (isset($instance->semester) ? ' · ' . terms::label($instance->semester) : '');
 }
 $courses = $courselinks ? $DB->get_records_list('course', 'id', array_keys($courselinks), 'fullname, id', 'id,fullname,category') : [];
 if ($scope) {
@@ -198,12 +209,12 @@ $courseids = array_values(array_intersect($courseids, array_keys($courses)));
 if ($courseids && !$review && $action === 'courses' && data_submitted()) {
     $selectiontoken = bin2hex(random_bytes(24));
     $selection = [
-        'token' => $selectiontoken, 'scope' => [$cohortids, $courseids, $categoryid, $subcategories, $activepreset],
+        'term' => $term, 'token' => $selectiontoken, 'scope' => [$cohortids, $courseids, $categoryid, $subcategories, $activepreset],
     ];
     $SESSION->local_sessionmanager_readiness = $selection;
 }
 
-$startform = static function (string $step) use ($url, $categoryid, $subcategories, $activepreset): void {
+$startform = static function (string $step) use ($url, $term, $categoryid, $subcategories, $activepreset): void {
     $attributes = ['method' => 'post', 'action' => $url->out_omit_querystring()];
     if ($step === 'cohorts' || $step === 'importdates') {
         $attributes['enctype'] = 'multipart/form-data';
@@ -214,6 +225,7 @@ $startform = static function (string $step) use ($url, $categoryid, $subcategori
     }
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'activepreset', 'value' => $activepreset]);
     if ($step !== 'cohorts') {
+        echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'term', 'value' => $term]);
         foreach (['categoryid' => $categoryid, 'subcategories' => (int) $subcategories] as $name => $value) {
             echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
         }
@@ -357,7 +369,7 @@ if ($rows) {
     }
     foreach (array_slice($rows, $page * $pagesize, $pagesize) as $row) {
         $cells = [
-            s($row['course']),
+            s($row['course']) . (isset($row['semester']) ? ' · ' . terms::label($row["semester"]) : ''),
             s($cohorts[$row['cohortid']]->name ?? '#' . $row['cohortid']),
             s($row['group']) . ' (#' . $row['groupid'] . ', ' . $t('members', $row['members']) . ')',
             s($row['quiz']) . ' — ' . $t('stage' . $row['stage']),
@@ -379,7 +391,11 @@ if ($rows) {
     $endform($t('queue_submit'));
 }
 
+echo html_writer::link(new moodle_url('/local/sessionmanager/terms.php'), $t('termboard'),
+    ['class' => 'btn btn-outline-primary my-3']);
 $startform('cohorts');
+echo html_writer::div(html_writer::label($t('termfilter'), 'menuterm') . ' ' .
+    html_writer::select($termoptions, 'term', $term, false), 'mb-3');
 $scopeattrs = ['name' => 'subcategories', 'value' => 1, 'type' => 'checkbox', 'id' => 'subcategories'];
 if ($subcategories) {
     $scopeattrs['checked'] = 'checked';
@@ -503,7 +519,12 @@ echo html_writer::end_tag('details');
 $endform($t('findcourses'));
 
 if ($cohortids) {
-    echo $OUTPUT->heading($t('selectcourses'), 3);
+    echo $OUTPUT->heading($t('selectcourses') . ' · ' . $termoptions[$term], 3);
+    $missinggroups = array_diff($cohortids, array_column($instances, 'customint1'));
+    if ($missinggroups) {
+        echo $OUTPUT->notification($t('termempty', s(implode(', ', array_map(
+            static fn($id) => $cohorts[$id]->name, $missinggroups)))), 'warning');
+    }
     if (!$courses) {
         echo $OUTPUT->notification($t('nocourses'), 'warning');
     } else {
@@ -568,7 +589,7 @@ if ($courseids) {
     $form = new schedule_form($url, [
         'categoryid' => $categoryid, 'subcategories' => $subcategories, 'zones' => $zones,
         'activepreset' => $activepreset,
-        'courses' => $selectedcourses, 'cohorts' => $selectedcohorts, 'quizzes' => $quizzes,
+        'term' => $term, 'courses' => $selectedcourses, 'cohorts' => $selectedcohorts, 'quizzes' => $quizzes,
     ]);
     if ($restore) {
         $enabled = array_keys(reset($restore));

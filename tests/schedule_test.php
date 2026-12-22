@@ -460,4 +460,45 @@ final class schedule_test extends advanced_testcase {
             }
         }
     }
+
+    /** Each shared course must receive overrides only for its intended cohort. */
+    public function test_term_queue_isolates_shared_courses(): void {
+        global $DB;
+        [$spec, $groups, $quizzes] = $this->fixture(2);
+        [$ids, $courses] = $spec;
+        foreach ($ids as $i => $id) {
+            terms::save($id, ['courses' => [$courses[$i] => 4052, $courses[1 - $i] => 4051]] + terms::EMPTYDATA);
+        }
+        $spec[2]['term'] = 4052;
+        $rows = schedule::plan(...$spec);
+        $this->assertCount(6, $rows);
+        apply_queue::enqueue($spec, $rows, 'UTC');
+        apply_queue::process_next();
+        apply_queue::process_next();
+        foreach ($courses as $i => $course) {
+            foreach ($quizzes[$course] as $quiz) {
+                foreach ($ids as $j => $id) {
+                    $this->assertSame($i === $j, $DB->record_exists('quiz_overrides',
+                        ['quiz' => $quiz->id, 'groupid' => $groups[$course][$id]->id]));
+                }
+            }
+        }
+    }
+
+    /** Moving a course after confirmation must stop the pending part. */
+    public function test_term_queue_rechecks_assignments(): void {
+        global $DB;
+        [$spec, $groups, $quizzes] = $this->fixture();
+        $course = $spec[1][0];
+        foreach ($spec[0] as $id) {
+            terms::save($id, ['courses' => [$course => 4052]] + terms::EMPTYDATA);
+        }
+        $spec[2]['term'] = 4052;
+        apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
+        terms::save($spec[0][0], ['courses' => [$course => 4051]] + terms::EMPTYDATA);
+        apply_queue::process_next();
+        foreach ($quizzes[$course] as $quiz) {
+            $this->assertFalse($DB->record_exists('quiz_overrides', ['quiz' => $quiz->id]));
+        }
+    }
 }
