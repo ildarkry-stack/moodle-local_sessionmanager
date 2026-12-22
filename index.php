@@ -9,6 +9,7 @@ require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
 use local_sessionmanager\interface_view;
+use local_sessionmanager\coverage;
 use local_sessionmanager\schedule;
 use local_sessionmanager\apply_queue;
 use local_sessionmanager\readiness;
@@ -44,7 +45,8 @@ if (!isset($termoptions[$term])) {
 }
 $mapping = [];
 $entered = [];
-$enabled = [1];
+$focusstage = optional_param('focusstage', 1, PARAM_INT);
+$enabled = [isset(schedule::STAGES[$focusstage]) ? $focusstage : 1];
 $restore = [];
 $issues = [];
 $categoryid = optional_param('categoryid', 0, PARAM_INT);
@@ -72,7 +74,7 @@ if ($action && data_submitted()) {
     require_sesskey();
     try {
         $presetop = optional_param('presetop', '', PARAM_ALPHA);
-        if (in_array($action, ['courses', 'cohorts', 'preview', 'importdates'], true) &&
+        if (in_array($action, ['courses', 'cohorts', 'preview', 'importdates', 'copydates'], true) &&
                 !optional_param('formcomplete', 0, PARAM_BOOL)) {
             throw new moodle_exception('truncatedform', schedule::COMPONENT);
         }
@@ -97,6 +99,22 @@ if ($action && data_submitted()) {
             $grouppage = optional_param('visiblepage', 0, PARAM_INT);
             [$visible] = cohort_picker::search($query, $grouppage);
             $cohortids = array_values(array_unique(array_merge($cohortids, array_map('intval', array_keys($visible)))));
+        }
+        if ($action === 'copydates') {
+            $source = required_param('sourcebatch', PARAM_INT);
+            $offset = required_param('offsetdays', PARAM_INT);
+            $batch = $DB->get_record(schedule::BATCH, ['id' => $source, 'timerolledback' => 0]);
+            if (!$batch || !$cohortids || !$courseids || $DB->record_exists_select(apply_queue::JOB,
+                    'batchid = ? AND status <> ?', [$source, apply_queue::COMPLETE])) {
+                throw new moodle_exception('badtemplate', schedule::COMPONENT);
+            }
+            $zone = new DateTimeZone($batch->timezone);
+            $changes = $DB->get_records(schedule::CHANGE, ['batchid' => $source], 'id',
+                'id,cohortid,stage,newopen,newclose');
+            $restore = coverage::shift($changes, $cohortids, $offset, $zone);
+            $shared = false;
+            unset($SESSION->local_sessionmanager_preview);
+            $success = $t('copiedtemplate', $source);
         }
         if ($action === 'importdates') {
             if (!$cohortids || !$courseids) {
@@ -628,6 +646,25 @@ if ($courseids && $cohortids && empty($missinggroups)) {
             $t('readiness_before_dates'), ['class' => 'btn btn-outline-primary my-2']
         );
     }
+    echo html_writer::start_tag('details', ['class' => 'my-3'] + ($action === 'copydates' ? ['open' => 'open'] : []));
+    echo html_writer::tag('summary', $t('copytemplate'));
+    echo html_writer::tag('p', $t('templatehelp'));
+    echo html_writer::link(new moodle_url('/local/sessionmanager/history.php'), $t('history'),
+        ['target' => '_blank', 'rel' => 'noopener']);
+    $startform('copydates');
+    $carry('cohorts', $cohortids);
+    $carry('courses', $courseids);
+    echo html_writer::start_div('lsm-filters mt-2');
+    foreach (['sourcebatch' => [1, null], 'offsetdays' => [-3660, 3660]] as $field => [$min, $max]) {
+        echo html_writer::div(html_writer::label($t($field), $field) . html_writer::empty_tag('input', [
+            'name' => $field, 'id' => $field, 'type' => 'number', 'class' => 'form-control',
+            'min' => $min, 'max' => $max, 'required' => 'required', 'value' => $action === 'copydates' ?
+                optional_param($field, 0, PARAM_INT) : '',
+        ]));
+    }
+    echo html_writer::end_div();
+    $endform($t('filltemplate'));
+    echo html_writer::end_tag('details');
     echo html_writer::start_tag('details', ['class' => 'my-3'] + ($action === 'importdates' ? ['open' => 'open'] : []));
     echo html_writer::tag('summary', $t('importdates'));
     echo html_writer::tag('p', $t($shared ? 'importsetdateshelp' : 'importcohortdateshelp'));

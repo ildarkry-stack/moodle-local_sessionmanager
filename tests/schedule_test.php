@@ -514,4 +514,56 @@ final class schedule_test extends advanced_testcase {
         $this->assertSame(1, $summary['updatedrows']);
         $this->assertSame(5, $summary['unchangedrows']);
     }
+
+    /** Coverage must follow actual dates, active terms and rollback without joining unrelated groups. */
+    public function test_live_coverage_and_export(): void {
+        [$spec] = $this->fixture(2);
+        [$ids, $courses] = $spec;
+        $cat = (int)get_course($courses[0])->category;
+        foreach ($ids as $i => $gid) {
+            terms::save($gid, ['courses' => [$courses[$i] => 4052, $courses[1 - $i] => 4051]] + terms::EMPTYDATA);
+        }
+        $spec[2]['term'] = 4052;
+        $read = static fn() => iterator_to_array(coverage::rows(4052, 0, $cat), false);
+        $before = $read();
+        $this->assertCount(6, $before);
+        $this->assertSame(['missingdates' => 6], array_count_values(array_column($before, 'state')));
+        $batch = schedule::apply($spec, schedule::plan(...$spec), 'UTC');
+        $after = $read();
+        $this->assertSame(['dated' => 6], array_count_values(array_column($after, 'state')));
+        $this->assertCount(2, iterator_to_array(coverage::rows(4052, 1, 0), false));
+        $this->assertSame(['missingdates' => 2], array_count_values(array_column(
+            iterator_to_array(coverage::rows(4051, 1, 0), false), 'state')));
+        schedule::rollback($batch);
+        $this->assertSame($before, $read());
+        $path = \core\dataformat::write_data('coverage', 'excel', ['Group', 'Course'],
+            array_map(static fn($r) => [$r['cohort'], $r['course']], $after));
+        $zip = new \ZipArchive();
+        $this->assertTrue($zip->open($path));
+        $this->assertNotFalse($zip->locateName('xl/worksheets/sheet1.xml'));
+        $zip->close();
+    }
+
+    /** Calendar day offsets keep wall times when daylight saving changes. */
+    public function test_template_offset_and_conflict(): void {
+        $zone = new DateTimeZone('Europe/Berlin');
+        $open = new \DateTimeImmutable('2038-03-26 09:00', $zone);
+        $row = (object)['cohortid' => 5, 'stage' => 1, 'newopen' => $open->getTimestamp(),
+            'newclose' => $open->modify('+3 hours')->getTimestamp()];
+        $result = coverage::shift([$row], [5], 7, $zone);
+        $this->assertSame($open->modify('+7 days')->getTimestamp(), $result[5][1][0]);
+        $other = clone $row;
+        $other->newclose += 300;
+        $this->expectException(moodle_exception::class);
+        coverage::shift([$row, $other], [5], 7, $zone);
+    }
+
+    /** Group dates may inherit one side only. */
+    public function test_coverage_classification(): void {
+        $quiz = (object)['timeopen' => 10, 'timeclose' => 90];
+        $this->assertSame(['missingdates', 0, 0], coverage::window($quiz, [(object)['attempts' => 3]], 50));
+        $this->assertSame(['dated', 10, 70], coverage::window($quiz, [(object)['timeclose' => 70]], 50));
+        $this->assertSame(['expired', 10, 50], coverage::window($quiz, [(object)['timeclose' => 50]], 50));
+        $this->assertSame(['invaliddates', 100, 90], coverage::window($quiz, [(object)['timeopen' => 100]], 50));
+    }
 }
