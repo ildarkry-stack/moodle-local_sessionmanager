@@ -5,6 +5,7 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
+use local_sessionmanager\interface_view;
 use local_sessionmanager\report_view;
 use local_sessionmanager\schedule;
 use local_sessionmanager\session_report;
@@ -30,8 +31,7 @@ $PAGE->set_url($reporturl, ['page' => $page]);
 $PAGE->set_title($t('session_statistics'));
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading($t('session_statistics'));
-echo html_writer::link(new moodle_url('/local/sessionmanager/index.php'), $t('pluginname'));
+echo interface_view::open('statistics', $t('session_statistics'));
 echo html_writer::start_tag('form', ['method' => 'get', 'action' => $url->out_omit_querystring(), 'class' => 'card card-body my-3']);
 echo html_writer::label($t('category'), 'menucategoryid');
 echo html_writer::select(core_course_category::make_categories_list(), 'categoryid', $categoryid, [0 => $t('pick_report_category')],
@@ -86,4 +86,4 @@ if ($categoryid > 0) {
     }
     echo $OUTPUT->paging_bar($report['rowcount'], $page, $pagesize, $reporturl);
 }
-echo $OUTPUT->footer();
+echo html_writer::end_div() . $OUTPUT->footer();

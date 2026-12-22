@@ -138,16 +138,16 @@ final class schedule {
                 }
             }
         }
-        $instances = terms::filter(self::instances($cohortids), $mapping['term'] ?? -1);
+        $bycourse = [];
+        foreach (terms::filter(self::instances($cohortids), $mapping['term'] ?? -1) as $instance) {
+            $bycourse[$instance->courseid][] = $instance;
+        }
         foreach ($courseids as $courseid) {
             $course = get_course($courseid);
             $enrolurl = new \moodle_url('/enrol/instances.php', ['id' => $courseid]);
             $pairs = [];
             $occupied = [];
-            foreach ($instances as $instance) {
-                if ((int) $instance->courseid !== $courseid) {
-                    continue;
-                }
+            foreach ($bycourse[$courseid] ?? [] as $instance) {
                 $cohortid = (int) $instance->customint1;
                 $groupid = (int) $instance->customint2;
                 $label = "$course->shortname / " . $cohorts[$cohortid]->name . " (#$cohortid)";
@@ -326,6 +326,26 @@ final class schedule {
         return $latest && hash_equals($latest->fingerprint, self::fingerprint($record));
     }
 
+    /** Classify using the same inheritance rules as the Moodle override manager. */
+    public static function operation(array $row): string {
+        $open = $row['open'] === $row['baseopen'] ? null : $row['open'];
+        $close = $row['close'] === $row['baseclose'] ? null : $row['close'];
+        if ($row['oldopen'] === $open && $row['oldclose'] === $close) {
+            return 'unchangedrows';
+        }
+        return $row['overrideid'] ? 'updatedrows' : 'newrows';
+    }
+
+    /** Count the whole preview, including rows on other pages. */
+    public static function summary(array $rows): array {
+        $counts = ['newrows' => 0, 'updatedrows' => 0, 'unchangedrows' => 0, 'personalrows' => 0];
+        foreach ($rows as $row) {
+            $counts[self::operation($row)]++;
+            $counts['personalrows'] += (int)($row['personal'] > 0);
+        }
+        return $counts;
+    }
+
     /** Revalidate a confirmed plan under a Moodle lock and save one atomic batch. */
     public static function apply(array $spec, array $preview, string $timezone): int {
         return self::with_write_lock(fn() => self::apply_confirmed($spec, $preview, $timezone, 0));
@@ -342,7 +362,7 @@ final class schedule {
         foreach ($plan as $row) {
             $open = $row['open'] === $row['baseopen'] ? null : $row['open'];
             $close = $row['close'] === $row['baseclose'] ? null : $row['close'];
-            if ($row['oldopen'] === $open && $row['oldclose'] === $close) {
+            if (self::operation($row) === 'unchangedrows') {
                 continue;
             }
             if (!$batchid) {

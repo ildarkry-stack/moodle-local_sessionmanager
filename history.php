@@ -8,11 +8,11 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
+use local_sessionmanager\interface_view;
 use local_sessionmanager\schedule;
 use local_sessionmanager\apply_queue;
 
 admin_externalpage_setup('local_sessionmanager');
-$index = new moodle_url('/local/sessionmanager/index.php');
 $id = optional_param('batch', 0, PARAM_INT);
 $page = max(0, optional_param('page', 0, PARAM_INT));
 $url = new moodle_url('/local/sessionmanager/history.php');
@@ -67,15 +67,14 @@ if ($batch) {
 }
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading($t('history'));
-echo html_writer::link($index, $t('pluginname'));
+echo interface_view::open('history', $t('history'));
 if ($error !== '') {
     echo $OUTPUT->notification(s($error), 'error');
 }
 
 $table = new html_table();
 if ($batch) {
-    echo html_writer::div(html_writer::link($url, $t('history')));
+    echo html_writer::div(html_writer::link($url, $t('history'), ['class' => 'btn btn-secondary mb-3']));
     echo $OUTPUT->heading($t('batch', $id), 3);
     $zone = new DateTimeZone($batch->timezone);
     $time = static fn(int $value) => s(schedule::format_time($value, $zone));
@@ -85,15 +84,18 @@ if ($batch) {
     }
     $table->head = $changehead;
     $table->data = array_map(static fn(array $row) => array_map('s', $row), $changerows);
-    echo html_writer::link(new moodle_url($url, ['batch' => $id, 'download' => 1, 'sesskey' => sesskey()]), $t('downloadcsv'));
+    echo html_writer::link(new moodle_url($url, ['batch' => $id, 'download' => 1, 'sesskey' => sesskey()]), $t('downloadcsv'), ['class' => 'btn btn-secondary mb-2']);
     echo html_writer::div(html_writer::table($table), 'table-responsive');
     $activejob = $DB->get_field(apply_queue::JOB, 'id', ['batchid' => $id, 'status' => apply_queue::WAITING]);
     if ($activejob) {
         echo html_writer::tag('p', $t('queue_rollback_busy'));
         echo html_writer::link(new moodle_url('/local/sessionmanager/queue.php', ['job' => $activejob]), $t('queue_title'));
     } else if (!$batch->timerolledback) {
+        echo html_writer::start_tag('details', ['class' => 'mt-3']);
+        echo html_writer::tag('summary', $t('rollback'));
         echo html_writer::tag('p', $t('rollbacknote'));
-        echo $OUTPUT->single_button(new moodle_url($url, ['batch' => $id, 'rollback' => 1]), $t('rollback'), 'post');
+        echo $OUTPUT->single_button(new moodle_url($url, ['batch' => $id, 'rollback' => 1]), $t('confirmrollback', $id), 'post');
+        echo html_writer::end_tag('details');
     }
 } else {
     $pagesize = 30;
@@ -151,4 +153,4 @@ if ($batch) {
     echo $count ? html_writer::table($table) : $OUTPUT->notification($t('nohistory'), 'info');
     echo $OUTPUT->paging_bar($count, $page, $pagesize, $filterurl);
 }
-echo $OUTPUT->footer();
+echo html_writer::end_div() . $OUTPUT->footer();

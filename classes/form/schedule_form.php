@@ -15,9 +15,11 @@ final class schedule_form extends \moodleform {
     protected function definition(): void {
         $form = $this->_form;
         $options = $this->_customdata;
+        $options['shared'] ??= !empty($options['activepreset']);
         $t = static fn(string $key) => get_string($key, schedule::COMPONENT);
         foreach ([
             'action' => ['preview', PARAM_ALPHA],
+            'shared' => [(int)$options['shared'], PARAM_BOOL],
             'term' => [$options['term'] ?? 0, PARAM_INT],
             'categoryid' => [$options['categoryid'], PARAM_INT],
             'subcategories' => [(int) $options['subcategories'], PARAM_BOOL],
@@ -44,7 +46,7 @@ final class schedule_form extends \moodleform {
             $form->addElement('text', $idfield, $t('quizidnumber'));
             $form->setType($idfield, PARAM_TEXT);
             $form->disabledIf($idfield, $switch, 'notchecked');
-            foreach (self::date_targets(array_keys($options['cohorts']), !empty($options['activepreset'])) as $id) {
+            foreach (self::date_targets(array_keys($options['cohorts']), !empty($options['shared'])) as $id) {
                 if ($id) {
                     $cohort = $options['cohorts'][$id];
                     $form->addElement('static', "group_{$id}_{$stage}", '', \html_writer::tag('strong', s($cohort->name)));
@@ -67,6 +69,10 @@ final class schedule_form extends \moodleform {
                 $form->disabledIf($name, $switch, 'notchecked');
             }
         }
+        // QuickForm collects hidden elements at the top. Keep this sentinel after the last date control.
+        $form->addElement('html', \html_writer::empty_tag('input', [
+            'name' => 'formcomplete', 'type' => 'hidden', 'value' => 1,
+        ]));
         $this->add_action_buttons(false, $t('preview'));
     }
 

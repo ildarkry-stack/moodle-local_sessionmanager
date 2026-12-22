@@ -5,6 +5,7 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
+use local_sessionmanager\interface_view;
 use local_sessionmanager\readiness;
 use local_sessionmanager\schedule;
 
@@ -23,11 +24,11 @@ $PAGE->set_url($url, ['page' => $page]);
 $PAGE->set_title($t('readiness_before_dates'));
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading($t('readiness_before_dates'));
+echo interface_view::open('readiness', $t('readiness_before_dates'));
 echo html_writer::link($back, $t('readiness_continue'), ['class' => 'btn btn-primary mb-3']);
 if (!$selection) {
     echo $OUTPUT->notification($t('readiness_selection_expired'), 'warning');
-    echo $OUTPUT->footer();
+    echo html_writer::end_div() . $OUTPUT->footer();
     return;
 }
 [$cohortids, $courseids] = $selection['scope'];
@@ -68,4 +69,4 @@ foreach ($results as $courseid => $issue) {
 }
 echo html_writer::div(html_writer::table($table), 'table-responsive');
 echo $OUTPUT->paging_bar($total, $page, $pagesize, $url);
-echo $OUTPUT->footer();
+echo html_writer::end_div() . $OUTPUT->footer();

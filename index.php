@@ -8,6 +8,7 @@
 require_once(__DIR__ . '/../../config.php');
 require_once($CFG->libdir . '/adminlib.php');
 
+use local_sessionmanager\interface_view;
 use local_sessionmanager\schedule;
 use local_sessionmanager\apply_queue;
 use local_sessionmanager\readiness;
@@ -21,7 +22,6 @@ admin_externalpage_setup('local_sessionmanager');
 $PAGE->requires->js(new moodle_url('/local/sessionmanager/js/cohort_picker.js'));
 $PAGE->requires->js(new moodle_url('/local/sessionmanager/js/single_picker.js'));
 $url = new moodle_url('/local/sessionmanager/index.php');
-$logurl = new moodle_url('/local/sessionmanager/history.php');
 $t = static fn(string $key, mixed $a = null) => get_string($key, schedule::COMPONENT, $a);
 $action = optional_param('action', '', PARAM_ALPHA);
 $cohortids = optional_param_array('cohorts', [], PARAM_INT);
@@ -37,7 +37,7 @@ $zones[$sitezone] ??= $sitezone;
 $zoneid = optional_param('zone', $sitezone, PARAM_RAW_TRIMMED);
 $zone = new DateTimeZone(isset($zones[$zoneid]) ? $zoneid : $sitezone);
 $term = optional_param('term', 0, PARAM_INT);
-$termoptions = [0 => $t('termcurrent'), -1 => $t('termall')];
+$termoptions = [0 => $t('termcurrent') . ' · ' . terms::label(terms::period(time())), -1 => $t('termall')];
 $termoptions += terms::options();
 if (!isset($termoptions[$term])) {
     throw new moodle_exception('termerror', schedule::COMPONENT);
@@ -53,6 +53,8 @@ $review = optional_param('review', 0, PARAM_BOOL);
 $page = max(0, optional_param('page', 0, PARAM_INT));
 $presetid = optional_param('presetid', 0, PARAM_INT);
 $activepreset = max(0, optional_param('activepreset', 0, PARAM_INT));
+$shared = optional_param('shared', (int)(bool)$activepreset, PARAM_BOOL);
+$reviewkey = optional_param('reviewkey', '', PARAM_ALPHANUM);
 $presetname = '';
 $notice = '';
 $success = '';
@@ -63,24 +65,30 @@ $selection = readiness::selection($selectiontoken);
 if ($selection && !$action && !$review) {
     [$cohortids, $courseids, $categoryid, $subcategories, $activepreset] = $selection['scope'];
     $term = $selection['term'] ?? 0;
+    $shared = $selection['shared'] ?? (bool)$activepreset;
 }
 
 if ($action && data_submitted()) {
     require_sesskey();
     try {
         $presetop = optional_param('presetop', '', PARAM_ALPHA);
+        if (in_array($action, ['courses', 'cohorts', 'preview', 'importdates'], true) &&
+                !optional_param('formcomplete', 0, PARAM_BOOL)) {
+            throw new moodle_exception('truncatedform', schedule::COMPONENT);
+        }
         if ($action === 'cohorts' && in_array($presetop, ['save', 'import'], true)) {
             $presetname = optional_param($presetop === 'import' ? 'importpresetname' : 'presetname', '', PARAM_TEXT);
             $ids = $presetop === 'import' ? csv_import::cohorts(csv_import::uploaded('presetfile')) : $cohortids;
             $newid = cohort_preset::create($presetname, $ids);
             unset($SESSION->local_sessionmanager_preview);
             redirect(new moodle_url($url, [
-                'presetid' => $newid, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
+                'term' => $term, 'presetid' => $newid, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
             ]), $t('presetsaved'));
         }
         if ($action === 'cohorts' && $presetop === 'load') {
             [$cohortids, $missing] = cohort_preset::load($presetid);
             $activepreset = $presetid;
+            $shared = true;
             $notice = $missing ? $t('presetremoved', $missing) : '';
             unset($SESSION->local_sessionmanager_preview);
         }
@@ -97,7 +105,7 @@ if ($action && data_submitted()) {
             if (!isset($zones[$zoneid])) {
                 throw new moodle_exception('badzone', schedule::COMPONENT);
             }
-            $restore = csv_import::windows(csv_import::uploaded('datesfile'), $cohortids, (bool) $activepreset, $zone);
+            $restore = csv_import::windows(csv_import::uploaded('datesfile'), $cohortids, (bool) $shared, $zone);
             unset($SESSION->local_sessionmanager_preview);
             $success = $t('importdatesready');
         }
@@ -110,6 +118,7 @@ if ($action && data_submitted()) {
             unset($SESSION->local_sessionmanager_preview);
             [$cohortids, $courseids, $mapping] = $saved['spec'];
             [$categoryid, $subcategories, $activepreset] = ($saved['scope'] ?? []) + [0, false, 0];
+            $shared = $saved['shared'] ?? (bool)$activepreset;
             $zone = new DateTimeZone($saved['timezone']);
             $restore = $saved['spec'][3];
             $jobid = apply_queue::enqueue($saved['spec'], $saved['rows'], $saved['timezone']);
@@ -126,7 +135,7 @@ if ($action && data_submitted()) {
             if (!isset($zones[$zoneid])) {
                 throw new moodle_exception('badzone', schedule::COMPONENT);
             }
-            $datetargets = schedule_form::date_targets($cohortids, (bool) $activepreset);
+            $datetargets = schedule_form::date_targets($cohortids, (bool) $shared);
             foreach ($enabled as $stage) {
                 $mapping['idnumbers'][$stage] = optional_param('target_' . $stage, '', PARAM_TEXT);
                 foreach ($courseids as $courseid) {
@@ -142,7 +151,7 @@ if ($action && data_submitted()) {
                     ];
                 }
             }
-            $windows = schedule_form::expand_windows($windows, $cohortids, (bool) $activepreset);
+            $windows = schedule_form::expand_windows($windows, $cohortids, (bool) $shared);
             $mapping['term'] = $term;
             $spec = [$cohortids, $courseids, $mapping, $windows];
             try {
@@ -154,9 +163,9 @@ if ($action && data_submitted()) {
             $token = bin2hex(random_bytes(24));
             $SESSION->local_sessionmanager_preview = [
                 'token' => $token, 'spec' => $spec, 'rows' => $rows, 'timezone' => $zone->getName(),
-                'scope' => [$categoryid, $subcategories, $activepreset],
+                'shared' => $shared, 'scope' => [$categoryid, $subcategories, $activepreset],
             ];
-            redirect(new moodle_url($url, ['review' => 1]));
+            redirect(new moodle_url($url, ['review' => 1, 'reviewkey' => hash('sha256', $token)]));
         }
     } catch (moodle_exception $e) {
         $error = $e->getMessage();
@@ -167,15 +176,21 @@ if (!$action && !$review && $presetid > 0) {
     try {
         [$cohortids, $missing] = cohort_preset::load($presetid);
         $activepreset = $presetid;
+        $shared = true;
         $notice = $missing ? $t('presetremoved', $missing) : '';
     } catch (moodle_exception $e) {
         $error = $e->getMessage();
     }
 }
 
-if ($review && ($saved = $SESSION->local_sessionmanager_preview ?? null)) {
+if ($review) {
+    $saved = $SESSION->local_sessionmanager_preview ?? null;
+    if (!$saved || !hash_equals(hash('sha256', $saved['token']), $reviewkey)) {
+        redirect($url, $t('stale'), null, \core\output\notification::NOTIFY_WARNING);
+    }
     [$cohortids, $courseids, $mapping, $windows] = $saved['spec'];
     [$categoryid, $subcategories, $activepreset] = ($saved['scope'] ?? []) + [0, false, 0];
+    $shared = $saved['shared'] ?? (bool)$activepreset;
     $zone = new DateTimeZone($saved['timezone']);
     $rows = $saved['rows'];
     $token = $saved['token'];
@@ -195,7 +210,15 @@ $cohorts = $cohortids ? $DB->get_records_list('cohort', 'id', $cohortids, 'name,
 $cohortids = array_values(array_intersect($cohortids, array_keys($cohorts)));
 [$cohortresults, $cohortcount, $grouppage] = cohort_picker::search($query, $grouppage);
 $term = $mapping['term'] ?? $term;
-$instances = terms::filter(schedule::instances($cohortids), $term);
+$alllinks = schedule::instances($cohortids);
+$states = terms::load($cohortids);
+$instances = terms::filter($alllinks, $term, $states);
+$unassigned = [];
+foreach ($alllinks as $link) {
+    if (empty($states[$link->customint1]['courses'][$link->courseid])) {
+        $unassigned[$link->customint1][$link->courseid] = true;
+    }
+}
 $courselinks = [];
 foreach ($instances as $instance) {
     $courselinks[$instance->courseid][$instance->customint1] = $cohorts[$instance->customint1]->name .
@@ -209,12 +232,12 @@ $courseids = array_values(array_intersect($courseids, array_keys($courses)));
 if ($courseids && !$review && $action === 'courses' && data_submitted()) {
     $selectiontoken = bin2hex(random_bytes(24));
     $selection = [
-        'term' => $term, 'token' => $selectiontoken, 'scope' => [$cohortids, $courseids, $categoryid, $subcategories, $activepreset],
+        'shared' => $shared, 'term' => $term, 'token' => $selectiontoken, 'scope' => [$cohortids, $courseids, $categoryid, $subcategories, $activepreset],
     ];
     $SESSION->local_sessionmanager_readiness = $selection;
 }
 
-$startform = static function (string $step) use ($url, $term, $categoryid, $subcategories, $activepreset): void {
+$startform = static function (string $step) use ($url, $term, $categoryid, $subcategories, $activepreset, $shared): void {
     $attributes = ['method' => 'post', 'action' => $url->out_omit_querystring()];
     if ($step === 'cohorts' || $step === 'importdates') {
         $attributes['enctype'] = 'multipart/form-data';
@@ -224,6 +247,9 @@ $startform = static function (string $step) use ($url, $term, $categoryid, $subc
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => $name, 'value' => $value]);
     }
     echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'activepreset', 'value' => $activepreset]);
+    if (in_array($step, ['importdates', 'apply'], true)) {
+        echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'shared', 'value' => (int)$shared]);
+    }
     if ($step !== 'cohorts') {
         echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'term', 'value' => $term]);
         foreach (['categoryid' => $categoryid, 'subcategories' => (int) $subcategories] as $name => $value) {
@@ -246,6 +272,7 @@ $check = static function (string $name, int $id, string $label, bool $checked, a
         html_writer::label(s($label), $attrs['id'], false, ['class' => 'form-check-label']), 'form-check');
 };
 $endform = static function (string $label): void {
+    echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'formcomplete', 'value' => 1]);
     echo html_writer::tag('button', $label, ['type' => 'submit', 'class' => 'btn btn-primary my-3']);
     echo html_writer::end_tag('form');
 };
@@ -298,7 +325,7 @@ $multiplepicker = static function (string $kind, string $label, string $placehol
             'd-flex flex-wrap gap-2 mb-2'
         );
     } else {
-        echo $OUTPUT->heading($t('cohortselection'), 4);
+        echo html_writer::tag('h4', $t('cohortselection'), ['class' => 'visually-hidden sr-only']);
     }
     echo html_writer::tag('ul', '', [
         'class' => 'list-unstyled overflow-auto mb-2', 'style' => 'max-height: 12rem', 'data-cohort-chosen' => '',
@@ -323,10 +350,7 @@ $multiplepicker = static function (string $kind, string $label, string $placehol
 };
 
 echo $OUTPUT->header();
-echo $OUTPUT->heading($t('pluginname'));
-echo html_writer::link($logurl, $t('history'));
-echo ' · ' . html_writer::link(new moodle_url('/local/sessionmanager/queue.php'), $t('queue_title'));
-echo ' · ' . html_writer::link(new moodle_url('/local/sessionmanager/statistics.php'), $t('session_statistics'));
+echo interface_view::open('index', $t('pluginname'));
 if ($error !== '') {
     echo $OUTPUT->notification(s($error), 'error');
 }
@@ -349,10 +373,18 @@ if ($issues) {
 }
 if ($rows) {
     echo $OUTPUT->heading($t('preview'), 3);
+    $summary = schedule::summary($rows);
+    echo \local_sessionmanager\report_view::totals($summary);
+    if ($term === -1) {
+        echo $OUTPUT->notification($t('allwarning'), 'warning');
+    }
+    if ($courseids) {
+        echo html_writer::link('#schedule-configuration', $t('editwindows'), ['class' => 'btn btn-secondary mb-2']);
+    }
     echo html_writer::tag('p', s($t('timezone') . ' — ' . $zone->getName()));
     $table = new html_table();
-    $headings = ['course', 'cohort', 'group', 'quiz', 'baseclose', 'previous'];
-    if (!$activepreset) {
+    $headings = ['changeaction', 'course', 'cohort', 'group', 'quiz', 'baseclose', 'previous'];
+    if (!$shared) {
         $headings[] = 'newwindow';
     }
     $headings[] = 'personal';
@@ -361,7 +393,7 @@ if ($rows) {
     $page = min($page, intdiv(count($rows) - 1, $pagesize));
     echo html_writer::tag('p', $t('previewtotal', count($rows)));
     $window = static fn(int $open, int $close) => schedule::format_time($open, $zone) . ' → ' . schedule::format_time($close, $zone);
-    if ($activepreset && $restore) {
+    if ($shared && $restore) {
         echo $OUTPUT->heading($t('sharedwindow'), 4);
         foreach (reset($restore) as $stage => [$open, $close]) {
             echo html_writer::tag('p', $t('stage' . $stage) . ' — ' . s($window($open, $close)));
@@ -369,6 +401,7 @@ if ($rows) {
     }
     foreach (array_slice($rows, $page * $pagesize, $pagesize) as $row) {
         $cells = [
+            $t(schedule::operation($row)),
             s($row['course']) . (isset($row['semester']) ? ' · ' . terms::label($row["semester"]) : ''),
             s($cohorts[$row['cohortid']]->name ?? '#' . $row['cohortid']),
             s($row['group']) . ' (#' . $row['groupid'] . ', ' . $t('members', $row['members']) . ')',
@@ -376,26 +409,31 @@ if ($rows) {
             s(schedule::format_time($row['baseclose'], $zone)),
             $row['overrideid'] ? s($window($row['oldopen'] ?? $row['baseopen'], $row['oldclose'] ?? $row['baseclose'])) : '—',
         ];
-        if (!$activepreset) {
+        if (!$shared) {
             $cells[] = s($window($row['open'], $row['close']));
         }
         $cells[] = $row['personal'];
         $table->data[] = $cells;
     }
     echo html_writer::div(html_writer::table($table), 'table-responsive');
-    echo $OUTPUT->paging_bar(count($rows), $page, $pagesize, new moodle_url($url, ['review' => 1]));
+    echo $OUTPUT->paging_bar(count($rows), $page, $pagesize, new moodle_url($url, ['review' => 1, 'reviewkey' => hash('sha256', $token)]));
     echo html_writer::tag('p', $t('previewnote'));
     echo html_writer::tag('p', $t('queue_preview_note'));
-    $startform('apply');
-    echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'token', 'value' => $token]);
-    $endform($t('queue_submit'));
+    if ($summary['newrows'] + $summary['updatedrows'] > 0) {
+        $startform('apply');
+        echo html_writer::empty_tag('input', ['type' => 'hidden', 'name' => 'token', 'value' => $token]);
+        $endform($t('queue_submit'));
+    } else {
+        echo $OUTPUT->notification($t('nothingtodo'), 'info');
+    }
 }
 
-echo html_writer::link(new moodle_url('/local/sessionmanager/terms.php'), $t('termboard'),
-    ['class' => 'btn btn-outline-primary my-3']);
 $startform('cohorts');
+echo html_writer::start_div('lsm-box');
+echo $OUTPUT->heading($t('filterheading'), 3);
+echo html_writer::start_div('lsm-filters');
 echo html_writer::div(html_writer::label($t('termfilter'), 'menuterm') . ' ' .
-    html_writer::select($termoptions, 'term', $term, false), 'mb-3');
+    html_writer::select($termoptions, 'term', $term, false, ['class' => 'form-select']), 'lsm-field');
 $scopeattrs = ['name' => 'subcategories', 'value' => 1, 'type' => 'checkbox', 'id' => 'subcategories'];
 if ($subcategories) {
     $scopeattrs['checked'] = 'checked';
@@ -404,8 +442,10 @@ echo html_writer::div(
     $singlepicker('categoryid', $t('category'), $t('findcategory'), $categories, $categoryid) .
     html_writer::div(html_writer::empty_tag('input', $scopeattrs + ['class' => 'form-check-input']) . ' ' .
         html_writer::label($t('subcategories'), 'subcategories', false, ['class' => 'form-check-label']), 'form-check mt-2'),
-    'border rounded p-3 my-3'
+    'lsm-field'
 );
+echo html_writer::end_div() . html_writer::end_div();
+echo html_writer::start_div('lsm-box');
 echo $OUTPUT->heading($t('selectcohorts'), 3);
 $presets = cohort_preset::options();
 if ($presets) {
@@ -415,7 +455,7 @@ if ($presets) {
         html_writer::tag('button', $t('loadpreset'), [
             'type' => 'submit', 'name' => 'presetop', 'value' => 'load', 'class' => 'btn btn-secondary mt-2',
         ]),
-        'border rounded p-3 my-3'
+        'lsm-preset'
     );
 }
 echo html_writer::start_div('', [
@@ -485,6 +525,7 @@ echo html_writer::end_div();
 $multiplepicker('cohort', $t('cohortsearch'), $t('cohortsearchtype'), $t('cohortmore'), $query);
 echo html_writer::end_div();
 $importerror = $error !== '' && optional_param('presetop', '', PARAM_ALPHA) === 'import';
+echo html_writer::start_div('lsm-tools');
 echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($presetname !== '' && !$importerror ? ['open' => 'open'] : []));
 echo html_writer::tag('summary', $t('savepreset'));
 echo html_writer::label($t('presetname'), 'presetname', false, ['class' => 'mt-2']);
@@ -516,11 +557,29 @@ echo html_writer::tag('button', $t('importpreset'), [
     'type' => 'submit', 'name' => 'presetop', 'value' => 'import', 'class' => 'btn btn-secondary',
 ]);
 echo html_writer::end_tag('details');
+echo html_writer::end_div() . html_writer::end_div();
 $endform($t('findcourses'));
 
 if ($cohortids) {
     echo $OUTPUT->heading($t('selectcourses') . ' · ' . $termoptions[$term], 3);
-    $missinggroups = array_diff($cohortids, array_column($instances, 'customint1'));
+    if ($term === -1) {
+        echo $OUTPUT->notification($t('allwarning'), 'warning');
+    } else if ($unassigned) {
+        echo html_writer::start_tag('details', ['class' => 'my-2']);
+        echo html_writer::tag('summary', $t('unassignedcount', array_sum(array_map('count', $unassigned))));
+        echo html_writer::tag('p', $t('unassignedhelp'));
+        foreach ($unassigned as $gid => $links) {
+            echo html_writer::div(html_writer::link(new moodle_url('/local/sessionmanager/terms.php', ['id' => $gid]),
+                s($cohorts[$gid]->name) . ' (' . count($links) . ')'));
+        }
+        echo html_writer::end_tag('details');
+    }
+    $targetids = $courseids ?: array_keys($courses);
+    $covered = [];
+    foreach ($targetids as $cid) {
+        $covered += $courselinks[$cid];
+    }
+    $missinggroups = array_diff($cohortids, array_keys($covered));
     if ($missinggroups) {
         echo $OUTPUT->notification($t('termempty', s(implode(', ', array_map(
             static fn($id) => $cohorts[$id]->name, $missinggroups)))), 'warning');
@@ -550,11 +609,14 @@ if ($cohortids) {
         echo html_writer::end_div();
         $multiplepicker('course', $t('find_courses'), $t('course_search_hint'), $t('more_courses'));
         echo html_writer::end_div();
+        echo html_writer::div(html_writer::label($t('datemode'), 'menushared') . ' ' .
+            html_writer::select([0 => $t('pergroup'), 1 => $t('sharedgroups')], 'shared', (int)$shared, false,
+                ['class' => 'form-select']), 'lsm-box mt-3');
         $endform($t('configure'));
     }
 }
 
-if ($courseids) {
+if ($courseids && $cohortids && empty($missinggroups)) {
     echo html_writer::tag('div', '', ['id' => 'schedule-configuration']);
     if ($selection && !$review && (!$action || $action === 'courses')) {
         echo html_writer::link(
@@ -564,8 +626,8 @@ if ($courseids) {
     }
     echo html_writer::start_tag('details', ['class' => 'my-3'] + ($action === 'importdates' ? ['open' => 'open'] : []));
     echo html_writer::tag('summary', $t('importdates'));
-    echo html_writer::tag('p', $t($activepreset ? 'importsetdateshelp' : 'importcohortdateshelp'));
-    echo html_writer::link(new moodle_url('/local/sessionmanager/examples/' . ($activepreset ? 'set-dates.csv' : 'cohort-dates.csv')),
+    echo html_writer::tag('p', $t($shared ? 'importsetdateshelp' : 'importcohortdateshelp'));
+    echo html_writer::link(new moodle_url('/local/sessionmanager/examples/' . ($shared ? 'set-dates.csv' : 'cohort-dates.csv')),
         $t('csvsample'));
     $startform('importdates');
     $carry('cohorts', $cohortids);
@@ -588,12 +650,12 @@ if ($courseids) {
     }
     $form = new schedule_form($url, [
         'categoryid' => $categoryid, 'subcategories' => $subcategories, 'zones' => $zones,
-        'activepreset' => $activepreset,
+        'activepreset' => $activepreset, 'shared' => $shared,
         'term' => $term, 'courses' => $selectedcourses, 'cohorts' => $selectedcohorts, 'quizzes' => $quizzes,
     ]);
     if ($restore) {
         $enabled = array_keys(reset($restore));
-        $formwindows = $activepreset ? [0 => reset($restore)] : $restore;
+        $formwindows = $shared ? [0 => reset($restore)] : $restore;
         foreach ($formwindows as $cohortid => $stages) {
             foreach ($stages as $stage => [$open, $close]) {
                 $entered["open_{$cohortid}_{$stage}"] = strtotime(substr(schedule::format_time($open, $zone), 0, 16) . ' UTC');
@@ -606,7 +668,7 @@ if ($courseids) {
     foreach (schedule::STAGE_IDNUMBERS as $stage => $idnumber) {
         $defaults['enable_' . $stage] = (int) in_array($stage, $enabled, true);
         $defaults['target_' . $stage] = $mapping['idnumbers'][$stage] ?? $idnumber;
-        foreach (schedule_form::date_targets(array_keys($selectedcohorts), (bool) $activepreset) as $cohortid) {
+        foreach (schedule_form::date_targets(array_keys($selectedcohorts), (bool) $shared) as $cohortid) {
             $defaults["open_{$cohortid}_{$stage}"] ??= strtotime($tomorrow->format('Y-m-d') . ' 00:00 UTC');
             $defaults["close_{$cohortid}_{$stage}"] ??= strtotime($tomorrow->format('Y-m-d') . ' 23:59 UTC');
         }
@@ -615,8 +677,8 @@ if ($courseids) {
         }
     }
     echo $OUTPUT->heading($t('configure'), 3);
-    echo html_writer::tag('p', $activepreset ? $t('shareddatehelp') : $t('datehelp'));
+    echo html_writer::tag('p', $shared ? $t('shareddatehelp') : $t('datehelp'));
     $form->set_data($defaults);
     $form->display();
 }
-echo $OUTPUT->footer();
+echo html_writer::end_div() . $OUTPUT->footer();
