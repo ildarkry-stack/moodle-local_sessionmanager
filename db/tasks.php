@@ -6,6 +6,14 @@ defined('MOODLE_INTERNAL') || die();
 
 $tasks = [
     [
+        'classname' => '\local_sessionmanager\task\sync_terms',
+        'minute' => '*/5',
+        'hour' => '*',
+        'day' => '*',
+        'month' => '*',
+        'dayofweek' => '*',
+    ],
+    [
         'classname' => '\local_sessionmanager\task\apply_schedules',
         'minute' => '*',
         'hour' => '*',

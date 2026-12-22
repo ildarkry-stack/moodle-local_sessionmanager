@@ -74,5 +74,19 @@ function xmldb_local_sessionmanager_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026120110, 'local', 'sessionmanager');
     }
+    if ($oldversion < 2026122201) {
+        $manager = $DB->get_manager();
+        $table = new xmldb_table('local_sessionmanager_term');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+        $table->add_field('cohortid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('timecreated', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        $table->add_field('payload', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL);
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_index('cohortrev', XMLDB_INDEX_NOTUNIQUE, ['cohortid', 'id']);
+        if (!$manager->table_exists($table)) {
+            $manager->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 2026122201, 'local', 'sessionmanager');
+    }
     return true;
 }

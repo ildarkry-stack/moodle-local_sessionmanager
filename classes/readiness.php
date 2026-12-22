@@ -9,12 +9,12 @@ final class readiness {
     public const PAGE_SIZE = 20;
 
     /** Check a page of courses, returning the first issue and its Moodle link. */
-    public static function inspect(array $cohortids, array $courseids, int $stage): array {
+    public static function inspect(array $cohortids, array $courseids, int $stage, int $term = -1): array {
         require_capability('moodle/site:config', \context_system::instance());
         $results = [];
         foreach ($courseids as $courseid) {
             try {
-                schedule::plan($cohortids, [$courseid], [], null, $stage);
+                schedule::plan($cohortids, [$courseid], ['term' => $term], null, $stage);
                 $results[$courseid] = null;
             } catch (\dml_missing_record_exception $e) {
                 $results[$courseid] = ['code' => 'stale', 'message' => get_string('stale', schedule::COMPONENT), 'link' => ''];

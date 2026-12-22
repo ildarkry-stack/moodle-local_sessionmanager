@@ -36,7 +36,7 @@ $pagesize = readiness::PAGE_SIZE;
 $page = min($page, intdiv(max(0, $total - 1), $pagesize));
 $visible = array_slice($courseids, $page * $pagesize, $pagesize);
 $courses = $DB->get_records_list('course', 'id', $visible, '', 'id,fullname');
-$results = readiness::inspect($cohortids, $visible, $stage);
+$results = readiness::inspect($cohortids, $visible, $stage, $selection['term'] ?? -1);
 
 echo html_writer::tag('p', $t('readiness_before_note'));
 echo html_writer::start_tag('form', ['method' => 'get', 'action' => $url->out_omit_querystring(), 'class' => 'mb-3']);

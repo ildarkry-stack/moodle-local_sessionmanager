@@ -18,6 +18,7 @@ final class schedule_form extends \moodleform {
         $t = static fn(string $key) => get_string($key, schedule::COMPONENT);
         foreach ([
             'action' => ['preview', PARAM_ALPHA],
+            'term' => [$options['term'] ?? 0, PARAM_INT],
             'categoryid' => [$options['categoryid'], PARAM_INT],
             'subcategories' => [(int) $options['subcategories'], PARAM_BOOL],
             'activepreset' => [$options['activepreset'] ?? 0, PARAM_INT],

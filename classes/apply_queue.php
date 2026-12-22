@@ -42,7 +42,7 @@ final class apply_queue {
                 foreach (array_chunk($ids, self::GROUPS_PER_PART) as $chunk) {
                     $keys = array_flip($chunk);
                     $partrows = array_values(array_filter($courserows, static fn($row) => isset($keys[$row['cohortid']])));
-                    $mapping = array_intersect_key($spec[2], [$courseid => true, 'idnumbers' => true]);
+                    $mapping = array_intersect_key($spec[2], [$courseid => true, 'idnumbers' => true, 'term' => true]);
                     $partspec = [$chunk, [(int) $courseid], $mapping, array_intersect_key($spec[3], $keys)];
                     $DB->insert_record(self::PART, [
                         'jobid' => $jobid, 'partnumber' => ++$total, 'courseid' => $courseid,
