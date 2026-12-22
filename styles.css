@@ -312,3 +312,57 @@
 .lsm-ui [data-picker-options] .btn-link:hover {
     background: var(--lsm-soft);
 }
+.lsm-ui .lsm-month {
+    display: grid;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: .35rem;
+    margin: 1rem 0;
+}
+.lsm-ui .lsm-month > strong {
+    text-align: center;
+    font-size: .85rem;
+}
+.lsm-ui .lsm-day {
+    padding: .6rem;
+    min-height: 4rem;
+    border-radius: .65rem;
+    background: var(--lsm-soft);
+    font-size: .9rem;
+    text-decoration: none;
+}
+.lsm-ui a.lsm-day {
+    border: 1px solid var(--lsm-line);
+    color: var(--lsm-blue);
+}
+.lsm-ui a.lsm-day:hover,
+.lsm-ui a.lsm-day.selected {
+    outline: 2px solid var(--lsm-blue);
+}
+.lsm-ui .lsm-day div {
+    border-radius: .3rem;
+    padding: .15rem .3rem;
+    margin-top: .15rem;
+    font-size: .83rem;
+    font-weight: 600;
+    background: #dceaff;
+    color: #164b8e;
+}
+.lsm-ui .lsm-day .lsm-stage-2 {
+    background: #fff0cb;
+    color: #704309;
+}
+.lsm-ui .lsm-day .lsm-stage-3 {
+    background: #ede5fc;
+    color: #533285;
+}
+@container (max-width: 39rem) {
+    .lsm-ui .lsm-month {
+        gap: .15rem;
+    }
+    .lsm-ui .lsm-day,
+    .lsm-ui .lsm-day div {
+        padding: .1rem;
+        text-align: center;
+        font-size: .75rem;
+    }
+}
