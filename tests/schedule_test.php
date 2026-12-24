@@ -118,8 +118,12 @@ final class schedule_test extends advanced_testcase {
             $spec[3][$id] = [1 => $dates[1]];
         }
         $activities = schedule::activities($courseid);
+        $this->assertSame(0, schedule::match_quiz($activities, 1, 'writtenexam'));
+        $examcm = $activities[schedule::match_quiz(schedule::quizzes($courseid), 1)];
+        $DB->set_field('quiz', 'name', 'Practice quiz', ['id' => $examcm->instance]);
+        rebuild_course_cache($courseid);
+        $activities = schedule::activities($courseid);
         $this->assertSame(-(int) $activity->id, schedule::match_quiz($activities, 1, 'writtenexam'));
-        $spec[2][$courseid][1] = -(int) $activity->id;
         $plan = schedule::plan(...$spec);
         $this->assertSame((int) $activity->id, $plan[0]['assignid']);
         $DB->insert_record('assign_overrides', [
