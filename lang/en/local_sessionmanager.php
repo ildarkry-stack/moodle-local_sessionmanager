@@ -292,4 +292,4 @@ $string['presetdelete'] = 'Delete preset';
 $string['presetconfirmdelete'] = 'Delete preset “{$a}” for all administrators? Cohorts, enrolments and scheduled dates will be preserved.';
 $string['presetdeleted'] = 'Preset deleted.';
 
-$string['assignhelp'] = 'Assignment dates control the start of submissions and the due date. An enabled earlier cut-off is extended to the group deadline.';
+$string['assignhelp'] = 'Keep exam for the main stage to also match assignments with ID number coursework. Assignment dates control the start of submissions and the due date. An enabled earlier cut-off is extended to the group deadline.';

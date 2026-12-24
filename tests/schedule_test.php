@@ -112,6 +112,33 @@ final class schedule_test extends advanced_testcase {
         $this->assertTrue($DB->record_exists('assign_overrides', ['id' => $personal]));
     }
 
+    public function test_default_exam_matches_coursework_in_another_course(): void {
+        global $DB;
+        [$spec, , $quizzes] = $this->fixture(2);
+        [, [$quizcourse, $written]] = $spec;
+        $DB->set_field('quiz', 'name', 'Practice', ['id' => $quizzes[$written][1]->id]);
+        $assignment = $this->getDataGenerator()->create_module('assign', [
+            'course' => $written, 'name' => 'Письменная работа по дисциплине', 'idnumber' => 'coursework',
+        ]);
+        rebuild_course_cache($written);
+        foreach ($spec[3] as $id => $dates) {
+            $spec[3][$id] = [1 => $dates[1]];
+        }
+        $spec[2]['idnumbers'][1] = 'exam';
+        $activities = schedule::activities($written);
+        $this->assertSame(-(int) $assignment->id, schedule::match_quiz($activities, 1));
+        $this->assertSame(0, schedule::match_quiz($activities, 1, 'custom'));
+        $this->assertSame(0, schedule::match_quiz([-(int) $assignment->id => $activities[-(int) $assignment->id]], 2));
+        $plan = schedule::plan(...$spec);
+        $this->assertCount(4, $plan);
+        $batch = schedule::apply($spec, $plan, 'UTC');
+        $this->assertSame(2, $DB->count_records('assign_overrides', ['assignid' => $assignment->id]));
+        $this->assertSame(2, $DB->count_records('quiz_overrides', ['quiz' => $quizzes[$quizcourse][1]->id]));
+        schedule::rollback($batch);
+        $this->assertSame(0, $DB->count_records('assign_overrides'));
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+    }
+
     public function test_assignment_only_automatic_match_and_foreign_override(): void {
         global $DB;
         [$spec, $groups] = $this->fixture();

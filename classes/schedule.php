@@ -91,8 +91,15 @@ final class schedule {
     /** Resolve an automatic match by Moodle activity ID number, then by name. */
     public static function match_quiz(array $quizzes, int $stage, ?string $idnumber = null): int {
         $idnumber ??= self::STAGE_IDNUMBERS[$stage];
-        $byid = $idnumber === '' ? [] :
-            array_filter($quizzes, static fn($cm) => trim((string) $cm->idnumber) === $idnumber);
+        // The default exam window can target a written assignment in another course.
+        $byid = array_filter($quizzes, static function ($cm) use ($stage, $idnumber) {
+            $number = trim((string) $cm->idnumber);
+            if ($stage === 1 && $idnumber === self::STAGE_IDNUMBERS[1] && ($cm->modname ?? '') === 'assign' &&
+                    $number === 'coursework') {
+                return true;
+            }
+            return $idnumber !== '' && $number === $idnumber;
+        });
         $byname = array_filter($quizzes, static function ($cm) use ($stage) {
             $name = $cm->name;
             if (($cm->modname ?? '') === 'assign') {
