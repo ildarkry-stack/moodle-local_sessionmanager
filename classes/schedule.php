@@ -77,12 +77,29 @@ final class schedule {
         return array_filter(get_fast_modinfo($courseid)->get_instances_of('quiz'), static fn($cm) => !$cm->deletioninprogress);
     }
 
+    /** Keep quiz keys compatible with saved schedules. Negative keys select assignments in the same course. */
+    public static function activities(int $courseid): array {
+        $activities = self::quizzes($courseid);
+        foreach (get_fast_modinfo($courseid)->get_instances_of('assign') as $cm) {
+            if (!$cm->deletioninprogress) {
+                $activities[-(int) $cm->instance] = $cm;
+            }
+        }
+        return $activities;
+    }
+
     /** Resolve an automatic match by Moodle activity ID number, then by name. */
     public static function match_quiz(array $quizzes, int $stage, ?string $idnumber = null): int {
         $idnumber ??= self::STAGE_IDNUMBERS[$stage];
         $byid = $idnumber === '' ? [] :
             array_filter($quizzes, static fn($cm) => trim((string) $cm->idnumber) === $idnumber);
-        $byname = array_filter($quizzes, static fn($cm) => self::stage($cm->name) === $stage);
+        $byname = array_filter($quizzes, static function ($cm) use ($stage) {
+            $name = $cm->name;
+            if (($cm->modname ?? '') === 'assign') {
+                $name = preg_replace('/^(итоговое задание|экзаменационное задание|задание)(?=$|[\s. —-])/iu', 'итоговый тест', trim($name));
+            }
+            return self::stage($name) === $stage;
+        });
         if (count($byid) > 1 || ($byid && count($byname) === 1 && key($byid) !== key($byname))) {
             return 0;
         }
@@ -174,7 +191,7 @@ final class schedule {
             $syncgroups = $DB->get_fieldset_select('enrol', 'customint2',
                 "courseid = ? AND enrol = ? AND customint2 > 0", [$courseid, 'cohort']);
             $matched = [];
-            $quizzes = self::quizzes($courseid);
+            $quizzes = self::activities($courseid);
             foreach (array_keys($stages) as $stage) {
                 $id = $mapping[$courseid][$stage] ?? 0;
                 if (!$id) {
@@ -186,21 +203,27 @@ final class schedule {
                 }
                 $matched[$id] = true;
                 $cm = $quizzes[$id];
-                $settings = self::settings((int) $cm->instance);
-                $quiz = $settings->get_quiz();
+                $isassign = $cm->modname === 'assign';
+                if ($isassign) {
+                    $quiz = assignment_dates::settings($cm, $course);
+                    $overrides = $DB->get_records('assign_overrides', ['assignid' => $quiz->id], 'id ASC');
+                } else {
+                    $settings = self::settings((int) $cm->instance);
+                    $quiz = $settings->get_quiz();
+                    $overrides = $DB->get_records('quiz_overrides', ['quiz' => $quiz->id], 'id ASC');
+                }
                 $label = "$course->shortname / $quiz->name";
                 $quizurl = new \moodle_url('/course/modedit.php', ['update' => $cm->id, 'return' => 1]);
-                $overrides = $DB->get_records('quiz_overrides', ['quiz' => $quiz->id], 'id ASC');
                 $conflictgroups = array_unique(array_merge($syncgroups, array_filter(array_column($overrides, 'groupid'))));
                 foreach ($pairs as $cohortid => [$group, $members, $semester]) {
                     if ($windows !== null) {
                         [$open, $close] = $windows[$cohortid][$stage];
-                        if ($open === (int) $quiz->timeopen && $close === (int) $quiz->timeclose) {
+                        if (!$isassign && $open === (int) $quiz->timeopen && $close === (int) $quiz->timeclose) {
                             throw new moodle_exception('samebasedates', self::COMPONENT, $quizurl->out(false), $label);
                         }
                     }
                     $groupid = (int) $group->id;
-                    if (!$settings->get_override_manager()->can_view_override(
+                    if ($isassign ? !groups_group_visible($groupid, $course, $cm) : !$settings->get_override_manager()->can_view_override(
                         (object) ['groupid' => $groupid], $course, $cm
                     )) {
                         throw new moodle_exception('badsync', self::COMPONENT, '', "$label / #$groupid");
@@ -209,7 +232,7 @@ final class schedule {
                     $existing = array_filter($overrides, static fn($o) => (int) $o->groupid === $groupid);
                     $before = reset($existing) ?: null;
                     if (count($existing) > 1 || ($before && !self::owns($before))) {
-                        $overridesurl = new \moodle_url('/mod/quiz/overrides.php', ['cmid' => $cm->id, 'mode' => 'group']);
+                        $overridesurl = new \moodle_url('/mod/' . $cm->modname . '/overrides.php', ['cmid' => $cm->id, 'mode' => 'group']);
                         throw new moodle_exception('foreignoverride', self::COMPONENT, $overridesurl->out(false),
                             "$label / $group->name");
                     }
@@ -217,15 +240,19 @@ final class schedule {
                         continue;
                     }
                     $personal = array_filter($overrides, static fn($o) => isset($members[$o->userid]));
-                    $rows[] = (isset($semester) ? ['semester' => $semester] : []) + [
+                    $extra = [];
+                    if ($isassign) {
+                        $extra = assignment_dates::snapshot($quiz, $before, $close);
+                    }
+                    $rows[] = $extra + (isset($semester) ? ['semester' => $semester] : []) + [
                         'courseid' => $courseid,
                         'course' => $course->fullname,
                         'cohortid' => $cohortid,
                         'groupid' => $groupid,
                         'group' => $group->name,
-                        'quizid' => (int) $quiz->id,
+                        'quizid' => $isassign ? 0 : (int) $quiz->id,
                         'cmid' => (int) $cm->id,
-                        'quiz' => $quiz->name,
+                        'quiz' => ($isassign ? get_string('modulename', 'assign') . ' · ' : '') . $quiz->name,
                         'stage' => $stage,
                         'baseopen' => (int) $quiz->timeopen,
                         'baseclose' => (int) $quiz->timeclose,
@@ -303,26 +330,26 @@ final class schedule {
     }
 
     /** Hash the whole row so edits to any setting revoke write permission from the plugin. */
-    private static function fingerprint(\stdClass $record): string {
+    public static function fingerprint(\stdClass $record): string {
         $values = (array) $record;
         ksort($values);
         return hash('sha256', serialize($values));
     }
 
     /** Return the newest still-applied change for an override. */
-    private static function latest(int $overrideid): ?\stdClass {
+    private static function latest(int $overrideid, int $assignid = 0): ?\stdClass {
         global $DB;
         $rows = $DB->get_records_sql(
             'SELECT c.* FROM {' . self::CHANGE . '} c JOIN {' . self::BATCH . '} b ON b.id = c.batchid
-              WHERE c.overrideid = ? AND b.timerolledback = 0 ORDER BY c.id DESC',
-            [$overrideid], 0, 1
+              WHERE c.overrideid = ? AND c.assignid = ? AND b.timerolledback = 0 ORDER BY c.id DESC',
+            [$overrideid, $assignid], 0, 1
         );
         return reset($rows) ?: null;
     }
 
     /** Check whether the current group override still matches a plugin write. */
     private static function owns(\stdClass $record): bool {
-        $latest = self::latest((int) $record->id);
+        $latest = self::latest((int) $record->id, (int) ($record->assignid ?? 0));
         return $latest && hash_equals($latest->fingerprint, self::fingerprint($record));
     }
 
@@ -330,7 +357,12 @@ final class schedule {
     public static function operation(array $row): string {
         $open = $row['open'] === $row['baseopen'] ? null : $row['open'];
         $close = $row['close'] === $row['baseclose'] ? null : $row['close'];
-        if ($row['oldopen'] === $open && $row['oldclose'] === $close) {
+        if (isset($row['assignid'])) {
+            $open = $row['open'];
+            $close = $row['close'];
+        }
+        if ($row['oldopen'] === $open && $row['oldclose'] === $close &&
+                ($row['oldcutoff'] ?? null) === ($row['cutoff'] ?? null)) {
             return 'unchangedrows';
         }
         return $row['overrideid'] ? 'updatedrows' : 'newrows';
@@ -372,32 +404,39 @@ final class schedule {
                     'timerolledback' => 0,
                 ]);
             }
-            $settings = self::settings($row['quizid']);
-            $quiz = $settings->get_quiz();
-            if ((int) $quiz->timeopen !== $row['baseopen'] || (int) $quiz->timeclose !== $row['baseclose']) {
-                throw new moodle_exception('stale', self::COMPONENT);
-            }
-            $manager = $settings->get_override_manager();
-            $data = ['groupid' => $row['groupid'], 'timeopen' => $row['open'], 'timeclose' => $row['close']];
-            if ($row['overrideid']) {
-                $data['id'] = $row['overrideid'];
-                $current = $DB->get_record('quiz_overrides', ['id' => $data['id']], '*', MUST_EXIST);
-                if (self::fingerprint($current) !== $row['current']) {
+            if (isset($row['assignid'])) {
+                $saved = assignment_dates::apply($row);
+                $id = $saved->id;
+            } else {
+                $settings = self::settings($row['quizid']);
+                $quiz = $settings->get_quiz();
+                if ((int) $quiz->timeopen !== $row['baseopen'] || (int) $quiz->timeclose !== $row['baseclose']) {
+                    throw new moodle_exception('stale', self::COMPONENT);
+                }
+                $manager = $settings->get_override_manager();
+                $data = ['groupid' => $row['groupid'], 'timeopen' => $row['open'], 'timeclose' => $row['close']];
+                if ($row['overrideid']) {
+                    $data['id'] = $row['overrideid'];
+                    $current = $DB->get_record('quiz_overrides', ['id' => $data['id']], '*', MUST_EXIST);
+                    if (self::fingerprint($current) !== $row['current']) {
+                        throw new moodle_exception('stale', self::COMPONENT);
+                    }
+                }
+                $id = $manager->save_override($data);
+                $saved = $DB->get_record('quiz_overrides', ['id' => $id], '*', MUST_EXIST);
+                if ((isset($saved->timeopen) ? (int) $saved->timeopen : null) !== $open ||
+                        (isset($saved->timeclose) ? (int) $saved->timeclose : null) !== $close) {
                     throw new moodle_exception('stale', self::COMPONENT);
                 }
             }
-            $id = $manager->save_override($data);
-            $saved = $DB->get_record('quiz_overrides', ['id' => $id], '*', MUST_EXIST);
-            if ((isset($saved->timeopen) ? (int) $saved->timeopen : null) !== $open ||
-                    (isset($saved->timeclose) ? (int) $saved->timeclose : null) !== $close) {
-                throw new moodle_exception('stale', self::COMPONENT);
-            }
             $DB->insert_record(self::CHANGE, [
+                'assignid' => $row['assignid'] ?? 0,
+                'oldcutoff' => $row['oldcutoff'] ?? null,
                 'batchid' => $batchid,
                 'overrideid' => $id,
                 'cohortid' => $row['cohortid'],
                 'courseid' => $row['courseid'],
-                'quizid' => $row['quizid'],
+                'quizid' => isset($row['assignid']) ? 0 : $row['quizid'],
                 'stage' => $row['stage'],
                 'groupid' => $row['groupid'],
                 'oldopen' => $row['oldopen'],
@@ -424,6 +463,10 @@ final class schedule {
             }
             $changes = $DB->get_records(self::CHANGE, ['batchid' => $batchid], 'id DESC');
             foreach ($changes as $change) {
+                if ($change->assignid) {
+                    self::rollback_assignment($change);
+                    continue;
+                }
                 $settings = self::settings((int) $change->quizid);
                 $quiz = $settings->get_quiz();
                 $manager = $settings->get_override_manager();
@@ -468,6 +511,43 @@ final class schedule {
             }
             $DB->set_field(self::BATCH, 'timerolledback', time(), ['id' => $batchid]);
         });
+    }
+
+    /** Restore only an unchanged group override written by this plugin. */
+    private static function rollback_assignment(\stdClass $change): void {
+        global $DB;
+        $course = get_course($change->courseid);
+        $cm = get_coursemodule_from_instance('assign', $change->assignid, $course->id, false, MUST_EXIST);
+        $activity = assignment_dates::settings($cm, $course);
+        $row = $DB->get_record('assign_overrides', [
+            'id' => $change->overrideid, 'assignid' => $change->assignid, 'groupid' => $change->groupid,
+        ]);
+        $last = self::latest((int) $change->overrideid, (int) $change->assignid);
+        if (!$row || !$last || (int) $last->id !== (int) $change->id ||
+                self::fingerprint($row) !== $change->fingerprint ||
+                !groups_group_visible($change->groupid, $course, $cm) ||
+                $DB->count_records('assign_overrides', ['assignid' => $activity->id, 'groupid' => $change->groupid]) !== 1) {
+            throw new moodle_exception('rollbackconflict', self::COMPONENT, '', $change->overrideid);
+        }
+        if ($change->oldopen === null && $change->oldclose === null) {
+            $activity->api->delete_override($row->id);
+            return;
+        }
+        $instances = array_filter(self::instances([(int) $change->cohortid]),
+            static fn($instance) => (int) $instance->courseid === (int) $change->courseid);
+        $instance = reset($instances);
+        if (count($instances) !== 1 || (int) $instance->customint2 !== (int) $change->groupid ||
+                !self::exclusive_sync((int) $change->courseid, (int) $change->groupid)) {
+            throw new moodle_exception('badsync', self::COMPONENT, '', $activity->name);
+        }
+        self::validate_members($instance, $activity->name, time());
+        $syncgroups = $DB->get_fieldset_select('enrol', 'customint2',
+            'courseid = ? AND enrol = ? AND customint2 > 0', [$change->courseid, 'cohort']);
+        $others = $DB->get_fieldset_select('assign_overrides', 'groupid',
+            'assignid = ? AND groupid IS NOT NULL', [$activity->id]);
+        self::reject_overlap((int) $change->groupid, array_merge($syncgroups, $others), $activity->name);
+        assignment_dates::save($activity, (int) $row->id, (int) $row->groupid,
+            (int) $change->oldopen, (int) $change->oldclose, isset($change->oldcutoff) ? (int) $change->oldcutoff : null);
     }
 
     /** Serialize plugin writes. Core Moodle screens and sync jobs do not share this lock. */

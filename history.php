@@ -34,12 +34,13 @@ $changerows = [];
 if ($batch) {
     $zone = new DateTimeZone($batch->timezone);
     $time = static fn(?int $value) => $value === null ? $t('inheriteddate') : schedule::format_time($value, $zone);
-    $sql = 'SELECT ch.*, c.fullname AS coursename, h.name AS cohortname, g.name AS groupname, q.name AS quizname
+    $sql = 'SELECT ch.*, c.fullname AS coursename, h.name AS cohortname, g.name AS groupname, COALESCE(a.name, q.name) AS quizname
               FROM {' . schedule::CHANGE . '} ch
          LEFT JOIN {course} c ON c.id = ch.courseid
          LEFT JOIN {cohort} h ON h.id = ch.cohortid
          LEFT JOIN {groups} g ON g.id = ch.groupid
          LEFT JOIN {quiz} q ON q.id = ch.quizid
+         LEFT JOIN {assign} a ON a.id = ch.assignid
              WHERE ch.batchid = ?
           ORDER BY ch.id';
     foreach ($DB->get_records_sql($sql, [$id]) as $change) {
@@ -47,7 +48,8 @@ if ($batch) {
             $change->coursename . ' #' . $change->courseid,
             $change->cohortname . ' #' . $change->cohortid,
             $change->groupname . ' #' . $change->groupid,
-            $change->quizname . ' #' . $change->quizid,
+            ($change->assignid ? get_string('modulename', 'assign') . ' · ' : '') . $change->quizname . ' #' .
+                ($change->assignid ?: $change->quizid),
             $change->oldopen === null && $change->oldclose === null
                 ? '' : $time($change->oldopen) . ' → ' . $time($change->oldclose),
             $time($change->newopen) . ' → ' . $time($change->newclose),

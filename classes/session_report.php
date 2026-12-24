@@ -31,7 +31,7 @@ final class session_report {
                     SELECT MAX(history.id) AS id
                       FROM {' . schedule::CHANGE . '} history
                       JOIN {' . schedule::BATCH . '} b ON b.id = history.batchid
-                     WHERE history.courseid = ? AND history.stage > 0 AND b.timerolledback = 0
+                     WHERE history.courseid = ? AND history.assignid = 0 AND history.stage > 0 AND b.timerolledback = 0
                   GROUP BY history.stage
                ) latest ON latest.id = ch.id', [$courseid]
         );

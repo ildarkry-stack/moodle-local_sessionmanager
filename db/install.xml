@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="local/sessionmanager/db" VERSION="20261222" COMMENT="Session manager data">
+<XMLDB PATH="local/sessionmanager/db" VERSION="20261225" COMMENT="Session manager data">
   <TABLES>
     <TABLE NAME="local_sessionmanager_batch" COMMENT="Applied scheduling batches">
       <FIELDS>
@@ -18,6 +18,8 @@
         <FIELD NAME="cohortid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="quizid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="assignid" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="oldcutoff" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>
         <FIELD NAME="stage" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="groupid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
         <FIELD NAME="oldopen" TYPE="int" LENGTH="10" NOTNULL="false" SEQUENCE="false"/>

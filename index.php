@@ -194,7 +194,7 @@ if ($action && data_submitted()) {
                 $mapping['idnumbers'][$stage] = optional_param('target_' . $stage, '', PARAM_TEXT);
                 foreach ($courseids as $courseid) {
                     $field = "quiz_{$courseid}_{$stage}";
-                    if (!isset($choices[$field]) || !is_string($choices[$field]) || !ctype_digit($choices[$field])) {
+                    if (!isset($choices[$field]) || !is_string($choices[$field]) || !preg_match('/^-?[0-9]+$/D', $choices[$field])) {
                         throw new moodle_exception('incompletechoices', schedule::COMPONENT);
                     }
                     $mapping[$courseid][$stage] = (int) $choices[$field];
@@ -752,7 +752,7 @@ if ($courseids && $cohortids && empty($missinggroups)) {
     $selectedcohorts = array_intersect_key($cohorts, array_flip($cohortids));
     $quizzes = [];
     foreach ($courseids as $courseid) {
-        $quizzes[$courseid] = schedule::quizzes($courseid);
+        $quizzes[$courseid] = schedule::activities($courseid);
     }
     $form = new schedule_form($url, [
         'categoryid' => $categoryid, 'subcategories' => $subcategories, 'zones' => $zones,

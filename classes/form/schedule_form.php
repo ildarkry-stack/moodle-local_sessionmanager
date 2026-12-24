@@ -34,6 +34,7 @@ final class schedule_form extends \moodleform {
             $form->setType($field, PARAM_SEQUENCE);
         }
         $form->addElement('select', 'zone', $t('timezone'), $options['zones']);
+        $form->addElement('static', 'assignhelp', '', $t('assignhelp'));
         foreach (schedule::STAGES as $stage => $unused) {
             $section = 'stage' . $stage;
             $switch = 'enable_' . $stage;
@@ -60,8 +61,8 @@ final class schedule_form extends \moodleform {
                 $name = "quiz_{$courseid}_{$stage}";
                 $quizzes = $options['quizzes'][$courseid];
                 $choices = [0 => $t('auto')];
-                foreach ($quizzes as $cm) {
-                    $choices[$cm->instance] = $cm->name . ' (#' . $cm->id . ')';
+                foreach ($quizzes as $key => $cm) {
+                    $choices[$key] = get_string('modulename', $cm->modname) . ' · ' . $cm->name . ' (#' . $cm->id . ')';
                 }
                 $form->addElement('select', $name, get_string('quizincourse', schedule::COMPONENT, s($course->fullname)), $choices);
                 $form->disabledIf($name, $switch, 'notchecked');

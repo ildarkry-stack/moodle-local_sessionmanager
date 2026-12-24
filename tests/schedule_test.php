@@ -66,6 +66,69 @@ final class schedule_test extends advanced_testcase {
         return [$spec, $groups, $quizzes, $students];
     }
 
+    public function test_mixed_assignment_and_quiz_group_dates_and_rollback(): void {
+        global $DB;
+        [$spec, $groups, $quizzes, $students] = $this->fixture();
+        [[$first, $second], [$courseid], , $windows] = $spec;
+        $activity = $this->getDataGenerator()->create_module('assign', [
+            'course' => $courseid, 'name' => 'Письменная работа',
+            'allowsubmissionsfromdate' => time() - 7200, 'duedate' => time() - 3600, 'cutoffdate' => time() - 600,
+        ]);
+        $spec[2][$courseid][1] = -(int) $activity->id;
+        $base = $DB->get_record('assign', ['id' => $activity->id], '*', MUST_EXIST);
+        $personal = $DB->insert_record('assign_overrides', [
+            'assignid' => $activity->id, 'userid' => $students[0]->id, 'duedate' => time() + 86400,
+        ]);
+        $plan = schedule::plan(...$spec);
+        $this->assertCount(6, $plan);
+        $batch = schedule::apply($spec, $plan, 'UTC');
+        $this->assertSame(4, $DB->count_records('quiz_overrides'));
+        foreach ([$first, $second] as $cohortid) {
+            $groupid = $groups[$courseid][$cohortid]->id;
+            $override = $DB->get_record('assign_overrides', ['assignid' => $activity->id, 'groupid' => $groupid], '*', MUST_EXIST);
+            $this->assertSame($windows[$cohortid][1][0], (int) $override->allowsubmissionsfromdate);
+            $this->assertSame($windows[$cohortid][1][1], (int) $override->duedate);
+            $this->assertSame((int) $override->duedate, (int) $override->cutoffdate);
+            $this->assertTrue($DB->record_exists('event', [
+                'modulename' => 'assign', 'instance' => $activity->id, 'groupid' => $groupid,
+            ]));
+        }
+        $this->assertEquals($base, $DB->get_record('assign', ['id' => $activity->id]));
+        $changed = $spec;
+        $changed[3][$first][1][1] += 60;
+        $update = schedule::apply($changed, schedule::plan(...$changed), 'UTC');
+        schedule::rollback($update);
+        $this->assertSame($windows[$first][1][1], (int) $DB->get_field('assign_overrides', 'duedate',
+            ['assignid' => $activity->id, 'groupid' => $groups[$courseid][$first]->id]));
+        schedule::rollback($batch);
+        $this->assertSame(0, $DB->count_records('quiz_overrides'));
+        $this->assertSame(1, $DB->count_records('assign_overrides'));
+        $this->assertTrue($DB->record_exists('assign_overrides', ['id' => $personal]));
+    }
+
+    public function test_assignment_only_automatic_match_and_foreign_override(): void {
+        global $DB;
+        [$spec, $groups] = $this->fixture();
+        [[$first], [$courseid]] = $spec;
+        $activity = $this->getDataGenerator()->create_module('assign', [
+            'course' => $courseid, 'name' => 'Курсовая работа', 'idnumber' => 'writtenexam',
+        ]);
+        $spec[2]['idnumbers'][1] = 'writtenexam';
+        foreach ($spec[3] as $id => $dates) {
+            $spec[3][$id] = [1 => $dates[1]];
+        }
+        $activities = schedule::activities($courseid);
+        $this->assertSame(-(int) $activity->id, schedule::match_quiz($activities, 1, 'writtenexam'));
+        $spec[2][$courseid][1] = -(int) $activity->id;
+        $plan = schedule::plan(...$spec);
+        $this->assertSame((int) $activity->id, $plan[0]['assignid']);
+        $DB->insert_record('assign_overrides', [
+            'assignid' => $activity->id, 'groupid' => $groups[$courseid][$first]->id, 'duedate' => time() + 900,
+        ]);
+        $this->expectException(\moodle_exception::class);
+        schedule::plan(...$spec);
+    }
+
     public function test_schedule_across_courses_and_rollback_preserves_personal_override(): void {
         global $DB;
         [$spec, $groups, $quizzes, $students] = $this->fixture(2);

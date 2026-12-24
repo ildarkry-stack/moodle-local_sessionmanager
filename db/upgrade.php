@@ -88,5 +88,17 @@ function xmldb_local_sessionmanager_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026122201, 'local', 'sessionmanager');
     }
+    if ($oldversion < 2026122500) {
+        $manager = $DB->get_manager();
+        $table = new xmldb_table('local_sessionmanager_change');
+        $assignid = new xmldb_field('assignid', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, null, '0', 'quizid');
+        $oldcutoff = new xmldb_field('oldcutoff', XMLDB_TYPE_INTEGER, '10', null, null, null, null, 'assignid');
+        foreach ([$assignid, $oldcutoff] as $field) {
+            if (!$manager->field_exists($table, $field)) {
+                $manager->add_field($table, $field);
+            }
+        }
+        upgrade_plugin_savepoint(true, 2026122500, 'local', 'sessionmanager');
+    }
     return true;
 }
