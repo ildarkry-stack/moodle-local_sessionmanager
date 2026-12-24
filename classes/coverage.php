@@ -78,11 +78,26 @@ final class coverage {
         foreach ($DB->get_records_sql($sql, $args) as $o) {
             $overrides[$o->quiz][$o->groupid][] = $o;
         }
-        $sql = "SELECT h.id,h.courseid,h.cohortid,h.stage,h.quizid FROM {local_sessionmanager_change} h
+        // Use the same signed keys as the course picker, even when both modules have the same instance ID.
+        $sql = "SELECT a.id,a.course,a.name,a.allowsubmissionsfromdate AS timeopen,a.duedate AS timeclose,
+                       cm.visible,cm.idnumber,m.name AS modname
+                  FROM {assign} a JOIN {course_modules} cm ON cm.instance=a.id AND cm.course=a.course
+                  JOIN {modules} m ON m.id=cm.module
+                 WHERE a.course $in AND m.name=? AND cm.deletioninprogress=0";
+        foreach ($DB->get_records_sql($sql, array_merge($args, ['assign'])) as $a) {
+            $quizzes[$a->course][-(int) $a->id] = $a;
+        }
+        $sql = "SELECT o.id,o.assignid,o.groupid,o.allowsubmissionsfromdate AS timeopen,o.duedate AS timeclose
+                  FROM {assign_overrides} o JOIN {assign} a ON a.id=o.assignid
+                 WHERE a.course $in AND o.groupid IS NOT NULL";
+        foreach ($DB->get_records_sql($sql, $args) as $override) {
+            $overrides[-(int) $override->assignid][$override->groupid][] = $override;
+        }
+        $sql = "SELECT h.id,h.courseid,h.cohortid,h.stage,h.quizid,h.assignid FROM {local_sessionmanager_change} h
                   JOIN {local_sessionmanager_batch} b ON b.id=h.batchid
                  WHERE h.courseid $in AND h.cohortid $gin AND b.timerolledback=0 AND h.stage>0 ORDER BY h.id DESC";
         foreach ($DB->get_records_sql($sql, array_merge($args, $gargs)) as $row) {
-            $saved[$row->courseid][$row->cohortid][$row->stage] ??= (int)$row->quizid;
+            $saved[$row->courseid][$row->cohortid][$row->stage] ??= $row->assignid ? -(int) $row->assignid : (int) $row->quizid;
         }
         $sql = "SELECT id,customint2 FROM {enrol} WHERE courseid $in AND customint2>0 AND enrol IN (?,?)";
         foreach ($DB->get_records_sql($sql, array_merge($args, ['cohort', 'meta'])) as $source) {

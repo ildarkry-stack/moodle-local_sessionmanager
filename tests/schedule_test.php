@@ -83,6 +83,12 @@ final class schedule_test extends advanced_testcase {
         $this->assertCount(6, $plan);
         $batch = schedule::apply($spec, $plan, 'UTC');
         $this->assertSame(4, $DB->count_records('quiz_overrides'));
+        $coverage = iterator_to_array(coverage::rows(-1, 1, 0), false);
+        $this->assertCount(2, $coverage);
+        foreach ($coverage as $entry) {
+            $this->assertSame('dated', $entry['state']);
+            $this->assertSame($activity->name, $entry['quiz']);
+        }
         foreach ([$first, $second] as $cohortid) {
             $groupid = $groups[$courseid][$cohortid]->id;
             $override = $DB->get_record('assign_overrides', ['assignid' => $activity->id, 'groupid' => $groupid], '*', MUST_EXIST);
