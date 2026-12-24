@@ -20,6 +20,34 @@ final class session_report {
         return $DB->get_records_list('course', 'category', $ids, 'fullname, id', 'id,fullname,shortname,visible');
     }
 
+    /** Limit a category to courses with active enrolments from the chosen audience. */
+    public static function scoped_courses(int $categoryid, bool $children, int $cohortid, int $userid): array {
+        global $DB;
+        require_capability('moodle/site:config', \context_system::instance());
+        if (!$cohortid && !$userid) {
+            return $categoryid ? self::courses($categoryid, $children) : [];
+        }
+        $params = ['nowstart' => time(), 'nowend' => time(), 'site' => SITEID,
+            'active' => ENROL_USER_ACTIVE, 'enabled' => ENROL_INSTANCE_ENABLED];
+        $where = 'e.status = :enabled AND ue.status = :active AND ue.timestart <= :nowstart
+                  AND (ue.timeend = 0 OR ue.timeend > :nowend)';
+        if ($cohortid) {
+            $where .= ' AND EXISTS (SELECT 1 FROM {cohort_members} m WHERE m.userid = ue.userid AND m.cohortid = :scopegroup)';
+            $params['scopegroup'] = $cohortid;
+        }
+        if ($userid) {
+            $where .= ' AND ue.userid = :scopeuser';
+            $params['scopeuser'] = $userid;
+        }
+        $courses = $DB->get_records_sql("SELECT c.id, c.fullname, c.shortname, c.visible
+                                         FROM {course} c
+                                        WHERE c.id <> :site AND EXISTS (
+                                              SELECT 1 FROM {enrol} e JOIN {user_enrolments} ue ON ue.enrolid = e.id
+                                               WHERE e.courseid = c.id AND $where)
+                                     ORDER BY c.fullname, c.id", $params);
+        return $categoryid ? array_intersect_key($courses, self::courses($categoryid, $children)) : $courses;
+    }
+
     /** Resolve report targets, preferring the latest applied stage mapping over conventional IDs or names. */
     public static function targets(int $courseid): array {
         global $DB;
@@ -89,8 +117,9 @@ final class session_report {
     }
 
     /** Aggregate unique active learners across the chosen courses and collect course-level details. */
-    public static function administration(array $courses, string $filter, int $page, int $pagesize): array {
-        global $CFG;
+    public static function administration(array $courses, string $filter, int $page, int $pagesize,
+            int $cohortid = 0, int $userid = 0): array {
+        global $CFG, $DB;
         require_capability('moodle/site:config', \context_system::instance());
         require_once($CFG->libdir . '/gradelib.php');
         $students = [];
@@ -99,6 +128,10 @@ final class session_report {
         $issues = [];
         $totalrows = 0;
         $offset = $page * $pagesize;
+        $members = $cohortid ? $DB->get_records('cohort_members', ['cohortid' => $cohortid], '', 'userid') : [];
+        if ($userid && $cohortid && !isset($members[$userid])) {
+            $courses = [];
+        }
         foreach ($courses as $course) {
             $targets = self::targets((int) $course->id);
             $missing = array_diff_key(schedule::STAGES, $targets);
@@ -112,7 +145,16 @@ final class session_report {
             $users = get_enrolled_users(\context_course::instance($course->id), 'mod/quiz:attempt', 0,
                 'u.id,u.firstname,u.lastname,u.firstnamephonetic,u.lastnamephonetic,u.middlename,u.alternatename,u.suspended',
                 'u.lastname,u.firstname,u.id', 0, 0, true);
-            [$items, $grades, $attempts] = self::evidence(array_map(static fn($cm) => $cm->instance, $targets));
+            if ($cohortid) {
+                $users = array_intersect_key($users, $members);
+            }
+            if ($userid) {
+                $users = array_intersect_key($users, [$userid => true]);
+            }
+            if (!$users) {
+                continue;
+            }
+            [$items, $grades, $attempts] = self::evidence(array_map(static fn($cm) => $cm->instance, $targets), $userid);
             foreach ($users as $user) {
                 if ($user->suspended) {
                     continue;

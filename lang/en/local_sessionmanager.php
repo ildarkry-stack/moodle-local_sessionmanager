@@ -293,3 +293,25 @@ $string['presetconfirmdelete'] = 'Delete preset “{$a}” for all administrator
 $string['presetdeleted'] = 'Preset deleted.';
 
 $string['assignhelp'] = 'Keep exam for the main stage to also match assignments with ID number coursework. Assignment dates control the start of submissions and the due date. An enabled earlier cut-off is extended to the group deadline.';
+
+$string['rowsperpage'] = 'Rows per page';
+$string['matchedchanges'] = 'Matching changes: {$a}';
+$string['filteredcsv'] = 'Download all matching rows as CSV';
+$string['entirebatchrollback'] = 'Rollback affects the entire batch, including rows hidden by filters.';
+$string['studentlookup'] = 'Student name, username or #ID';
+$string['pickstudent'] = 'Select a student from the first 50 matches or refine the search by username or #ID.';
+$string['studentmissing'] = 'Student not found. Check the name, username or #ID.';
+$string['queue_recovery'] = 'Check the applied changes in history. Select the same cohorts, courses and dates and preview again. Identical dates will be skipped.';
+$string['queue_repreview'] = 'Open scheduling';
+$string['planconflict'] = '{$a->group} (cohort #{$a->cohort}), {$a->activity}, {$a->stage}. Reason: {$a->reason}. Preview again.';
+$string['conflict_base'] = 'default dates changed';
+$string['conflict_activity'] = 'the mapped activity changed';
+$string['conflict_group'] = 'the course group mapping changed';
+$string['conflict_override'] = 'the group override changed';
+$string['conflict_audience'] = 'membership or personal overrides changed';
+$string['conflict_term'] = 'the semester changed';
+$string['conflict_dates'] = 'requested dates changed';
+$string['conflict_name'] = 'a course, group or activity was renamed';
+$string['conflict_other'] = 'the schedule changed';
+$string['conflict_scope'] = 'the scope of the schedule changed';
+$string['nochangesfound'] = 'No changes in this batch match the filters.';

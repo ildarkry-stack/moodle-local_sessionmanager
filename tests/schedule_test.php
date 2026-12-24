@@ -222,6 +222,26 @@ final class schedule_test extends advanced_testcase {
         $sink->close();
     }
 
+    public function test_statistics_scope_intersects_cohort_and_selected_student(): void {
+        [$spec, , , $students] = $this->fixture(2);
+        [[$first, $second], $courseids] = $spec;
+        $userid = (int) $students[0]->id;
+        $courses = session_report::scoped_courses(0, false, $first, 0);
+        $this->assertEqualsCanonicalizing($courseids, array_keys($courses));
+        $bygroup = session_report::administration($courses, '', 0, 1, $first);
+        $this->assertSame(1, $bygroup['enrolled']);
+        $this->assertSame(2, $bygroup['rowcount']);
+        $this->assertCount(1, $bygroup['rows']);
+        $this->assertSame($userid, (int) $bygroup['rows'][0]['user']->id);
+        $byuser = session_report::administration($courses, '', 1, 1, 0, $userid);
+        $this->assertSame(1, $byuser['enrolled']);
+        $this->assertSame($userid, (int) $byuser['rows'][0]['user']->id);
+        $this->assertSame([], session_report::scoped_courses(0, false, $second, $userid));
+        $empty = session_report::administration($courses, '', 0, 50, $second, $userid);
+        $this->assertSame(0, $empty['enrolled']);
+        $this->assertSame([], $empty['rows']);
+    }
+
     public function test_cron_queue_preserves_one_journal_across_courses(): void {
         global $DB;
         [$spec] = $this->fixture(2);
@@ -265,6 +285,8 @@ final class schedule_test extends advanced_testcase {
         $this->assertSame(apply_queue::FAILED, $job->status);
         $this->assertSame(1, (int) $job->completed);
         $this->assertSame($lastcourse, (int) $job->errorcourse);
+        $this->assertStringContainsString(get_string('conflict_base', schedule::COMPONENT), $job->errormessage);
+        $this->assertStringContainsString($quizzes[$lastcourse][1]->name, $job->errormessage);
         $this->assertSame(0, $DB->count_records(apply_queue::PART, ['jobid' => $id]));
         $this->assertSame(6, $DB->count_records('quiz_overrides'));
         schedule::rollback((int) $job->batchid);

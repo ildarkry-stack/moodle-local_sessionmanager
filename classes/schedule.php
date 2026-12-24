@@ -336,6 +336,46 @@ final class schedule {
         return $settings;
     }
 
+    /** Identify the first changed target without disclosing any individual grades or memberships. */
+    private static function explain_conflict(array $preview, array $plan): void {
+        $reasons = [
+            'activity' => ['cmid', 'quizid', 'assignid'],
+            'group' => ['groupid'],
+            'base' => ['baseopen', 'baseclose', 'basecutoff'],
+            'override' => ['overrideid', 'current', 'oldopen', 'oldclose', 'oldcutoff'],
+            'audience' => ['members', 'personal', 'audience'],
+            'term' => ['semester'],
+            'dates' => ['open', 'close', 'cutoff'],
+            'name' => ['course', 'group', 'quiz'],
+        ];
+        $expected = [];
+        foreach ($preview as $row) {
+            $expected[$row['courseid']][$row['cohortid']][$row['stage']] = $row;
+        }
+        foreach ($plan as $row) {
+            $previous = $expected[$row['courseid']][$row['cohortid']][$row['stage']] ?? null;
+            if ($previous === $row) {
+                continue;
+            }
+            $reason = $previous ? 'other' : 'scope';
+            foreach ($reasons as $key => $fields) {
+                foreach ($fields as $field) {
+                    if (($previous[$field] ?? null) !== ($row[$field] ?? null)) {
+                        $reason = $key;
+                        break 2;
+                    }
+                }
+            }
+            $details = (object) [
+                'group' => $row['group'], 'cohort' => $row['cohortid'], 'activity' => $row['quiz'],
+                'stage' => get_string('stage' . $row['stage'], self::COMPONENT),
+                'reason' => get_string('conflict_' . $reason, self::COMPONENT),
+            ];
+            throw new moodle_exception('planconflict', self::COMPONENT, '', $details);
+        }
+        throw new moodle_exception('stale', self::COMPONENT);
+    }
+
     /** Hash the whole row so edits to any setting revoke write permission from the plugin. */
     public static function fingerprint(\stdClass $record): string {
         $values = (array) $record;
@@ -396,7 +436,7 @@ final class schedule {
 
         $plan = self::plan(...$spec);
         if ($plan !== $preview) {
-            throw new moodle_exception('stale', self::COMPONENT);
+            self::explain_conflict($preview, $plan);
         }
         foreach ($plan as $row) {
             $open = $row['open'] === $row['baseopen'] ? null : $row['open'];

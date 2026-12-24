@@ -48,6 +48,11 @@ if ($job) {
     if ($job->status === apply_queue::FAILED) {
         $course = $DB->get_field('course', 'fullname', ['id' => $job->errorcourse]) ?: '#' . $job->errorcourse;
         echo $OUTPUT->notification(s($course . ' — ' . $job->errormessage), 'error');
+        echo html_writer::tag('p', $t('queue_recovery'));
+        echo html_writer::link(new moodle_url('/course/view.php', ['id' => $job->errorcourse]), s($course),
+            ['class' => 'btn btn-secondary me-2']);
+        echo html_writer::link(new moodle_url('/local/sessionmanager/index.php'), $t('queue_repreview'),
+            ['class' => 'btn btn-primary']);
     }
     if ($job->batchid) {
         echo html_writer::div(html_writer::link(new moodle_url($history, ['batch' => $job->batchid]), $t('queue_changes')), 'mt-3');
