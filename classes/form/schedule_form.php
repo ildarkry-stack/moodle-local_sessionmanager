@@ -29,11 +29,9 @@ final class schedule_form extends \moodleform {
             $form->setType($name, $type);
         }
         foreach (['cohorts' => $options['cohorts'], 'courses' => $options['courses']] as $name => $records) {
-            foreach (array_keys($records) as $index => $id) {
-                $field = "{$name}[{$index}]";
-                $form->addElement('hidden', $field, $id);
-                $form->setType($field, PARAM_INT);
-            }
+            $field = $name . 'list';
+            $form->addElement('hidden', $field, implode(',', array_keys($records)));
+            $form->setType($field, PARAM_SEQUENCE);
         }
         $form->addElement('select', 'zone', $t('timezone'), $options['zones']);
         foreach (schedule::STAGES as $stage => $unused) {

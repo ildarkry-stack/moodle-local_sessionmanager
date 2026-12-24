@@ -29,6 +29,16 @@ $cohortids = optional_param_array('cohorts', [], PARAM_INT);
 $courseids = optional_param_array('courses', [], PARAM_INT);
 $cohortids = array_values(array_unique($cohortids));
 $courseids = array_values(array_unique($courseids));
+if ($action === 'preview') {
+    $groupslist = optional_param('cohortslist', '', PARAM_SEQUENCE);
+    $courseslist = optional_param('courseslist', '', PARAM_SEQUENCE);
+    if ($groupslist !== '') {
+        $cohortids = array_values(array_unique(array_map('intval', explode(',', $groupslist))));
+    }
+    if ($courseslist !== '') {
+        $courseids = array_values(array_unique(array_map('intval', explode(',', $courseslist))));
+    }
+}
 $rows = [];
 $error = '';
 $zones = core_date::get_list_of_timezones();
@@ -57,6 +67,8 @@ $presetid = optional_param('presetid', 0, PARAM_INT);
 $activepreset = max(0, optional_param('activepreset', 0, PARAM_INT));
 $shared = optional_param('shared', (int)(bool)$activepreset, PARAM_BOOL);
 $reviewkey = optional_param('reviewkey', '', PARAM_ALPHANUM);
+$editname = null;
+$deleteid = 0;
 $presetname = '';
 $notice = '';
 $success = '';
@@ -86,6 +98,25 @@ if ($action && data_submitted()) {
             redirect(new moodle_url($url, [
                 'term' => $term, 'presetid' => $newid, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
             ]), $t('presetsaved'));
+        }
+        if ($action === 'cohorts' && $presetop === 'update') {
+            $editname = optional_param('editname', '', PARAM_TEXT);
+            cohort_preset::update($activepreset, $editname, $cohortids);
+            unset($SESSION->local_sessionmanager_preview);
+            redirect(new moodle_url($url, [
+                'presetid' => $activepreset, 'term' => $term, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
+            ]), $t('presetupdated'));
+        }
+        if ($action === 'cohorts' && $presetop === 'delete') {
+            cohort_preset::delete($presetid);
+            unset($SESSION->local_sessionmanager_preview);
+            redirect(new moodle_url($url, [
+                'term' => $term, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
+            ]), $t('presetdeleted'));
+        }
+        if ($action === 'cohorts' && $presetop === 'confirmdelete') {
+            cohort_preset::load($presetid);
+            $deleteid = $presetid;
         }
         if ($action === 'cohorts' && $presetop === 'load') {
             [$cohortids, $missing] = cohort_preset::load($presetid);
@@ -153,11 +184,20 @@ if ($action && data_submitted()) {
             if (!isset($zones[$zoneid])) {
                 throw new moodle_exception('badzone', schedule::COMPONENT);
             }
+            $packed = optional_param('quizchoices', '', PARAM_RAW);
+            $choices = $packed === '' ? $_POST : json_decode($packed, true);
+            if (!is_array($choices)) {
+                throw new moodle_exception('incompletechoices', schedule::COMPONENT);
+            }
             $datetargets = schedule_form::date_targets($cohortids, (bool) $shared);
             foreach ($enabled as $stage) {
                 $mapping['idnumbers'][$stage] = optional_param('target_' . $stage, '', PARAM_TEXT);
                 foreach ($courseids as $courseid) {
-                    $mapping[$courseid][$stage] = required_param("quiz_{$courseid}_{$stage}", PARAM_INT);
+                    $field = "quiz_{$courseid}_{$stage}";
+                    if (!isset($choices[$field]) || !is_string($choices[$field]) || !ctype_digit($choices[$field])) {
+                        throw new moodle_exception('incompletechoices', schedule::COMPONENT);
+                    }
+                    $mapping[$courseid][$stage] = (int) $choices[$field];
                 }
                 foreach ($datetargets as $cohortid) {
                     foreach (['open', 'close'] as $field) {
@@ -450,6 +490,17 @@ if ($rows) {
     }
 }
 
+$presets = cohort_preset::options();
+if ($deleteid && isset($presets[$deleteid])) {
+    $deleteurl = new moodle_url($url, [
+        'action' => 'cohorts', 'presetop' => 'delete', 'presetid' => $deleteid,
+        'term' => $term, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
+    ]);
+    $confirm = new single_button($deleteurl, get_string('delete'), 'post');
+    echo $OUTPUT->confirm($t('presetconfirmdelete', s($presets[$deleteid])), $confirm, $url);
+    echo $OUTPUT->footer();
+    exit;
+}
 $startform('cohorts');
 echo html_writer::start_div('lsm-box');
 echo $OUTPUT->heading($t('filterheading'), 3);
@@ -469,13 +520,14 @@ echo html_writer::div(
 echo html_writer::end_div() . html_writer::end_div();
 echo html_writer::start_div('lsm-box');
 echo $OUTPUT->heading($t('selectcohorts'), 3);
-$presets = cohort_preset::options();
 if ($presets) {
     echo html_writer::div(
         $singlepicker('presetid', $t('savedpresets'), $t('findpreset'), array_map('s', $presets), $presetid ?: $activepreset,
             $t('selectpreset')) .
         html_writer::tag('button', $t('loadpreset'), [
             'type' => 'submit', 'name' => 'presetop', 'value' => 'load', 'class' => 'btn btn-secondary mt-2',
+        ]) . ' ' . html_writer::tag('button', $t('presetdelete'), [
+            'type' => 'submit', 'name' => 'presetop', 'value' => 'confirmdelete', 'class' => 'btn btn-outline-danger mt-2',
         ]),
         'lsm-preset'
     );
@@ -546,6 +598,19 @@ if ($cohortresults) {
 echo html_writer::end_div();
 $multiplepicker('cohort', $t('cohortsearch'), $t('cohortsearchtype'), $t('cohortmore'), $query);
 echo html_writer::end_div();
+if (isset($presets[$activepreset])) {
+    echo html_writer::start_div('border rounded p-3 my-3');
+    echo html_writer::tag('strong', $t('presetedit', s($presets[$activepreset])));
+    echo html_writer::div($t('presetedithelp'), 'mb-2');
+    echo html_writer::label($t('presetname'), 'editname');
+    echo html_writer::div(html_writer::empty_tag('input', [
+        'type' => 'text', 'name' => 'editname', 'id' => 'editname', 'value' => $editname ?? $presets[$activepreset],
+        'maxlength' => cohort_preset::NAME_LENGTH, 'class' => 'form-control w-auto',
+    ]) . html_writer::tag('button', $t('presetupdate'), [
+        'type' => 'submit', 'name' => 'presetop', 'value' => 'update', 'class' => 'btn btn-primary',
+    ]), 'd-flex flex-wrap gap-2');
+    echo html_writer::end_div();
+}
 $importerror = $error !== '' && optional_param('presetop', '', PARAM_ALPHA) === 'import';
 echo html_writer::start_div('lsm-tools');
 echo html_writer::start_tag('details', ['class' => 'mt-3'] + ($presetname !== '' && !$importerror ? ['open' => 'open'] : []));

@@ -226,3 +226,17 @@ const initSessionManagerMultiplePicker = (root) => {
 };
 
 document.querySelectorAll('[data-sessionmanager-multiple]').forEach(initSessionManagerMultiplePicker);
+
+// Send all quiz selections together to keep large schedules below PHP's input variable limit.
+document.querySelectorAll('input[name="courseslist"]').forEach(input => {
+    input.form.addEventListener('formdata', event => {
+        const choices = {};
+        for (const [name, value] of event.formData.entries()) {
+            if (/^quiz_[0-9]+_[0-9]+$/.test(name)) {
+                choices[name] = value;
+            }
+        }
+        Object.keys(choices).forEach(name => event.formData.delete(name));
+        event.formData.set('quizchoices', JSON.stringify(choices));
+    });
+});
