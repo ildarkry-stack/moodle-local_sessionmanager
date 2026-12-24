@@ -493,7 +493,7 @@ if ($rows) {
 $presets = cohort_preset::options();
 if ($deleteid && isset($presets[$deleteid])) {
     $deleteurl = new moodle_url($url, [
-        'action' => 'cohorts', 'presetop' => 'delete', 'presetid' => $deleteid,
+        'action' => 'cohorts', 'presetop' => 'delete', 'presetid' => $deleteid, 'formcomplete' => 1,
         'term' => $term, 'categoryid' => $categoryid, 'subcategories' => (int) $subcategories,
     ]);
     $confirm = new single_button($deleteurl, get_string('delete'), 'post');
