@@ -13,6 +13,8 @@ use core\session\manager as session_manager;
 final class apply_queue {
     public const JOB = 'local_sessionmanager_job';
     public const PART = 'local_sessionmanager_part';
+    public const SKIP = 'local_sessionmanager_skip';
+    public const PARTIAL = 'partial';
     public const WAITING = 'waiting';
     public const COMPLETE = 'complete';
     public const FAILED = 'failed';
@@ -89,7 +91,7 @@ final class apply_queue {
                 $job->completed = (int) $job->completed + 1;
                 $job->timemodified = time();
                 if ($job->completed === (int) $job->total) {
-                    $job->status = self::COMPLETE;
+                    $job->status = $DB->record_exists(self::SKIP, ['jobid' => $job->id]) ? self::PARTIAL : self::COMPLETE;
                     $job->requester = 0;
                 }
                 $DB->update_record(self::JOB, $job);
@@ -102,16 +104,40 @@ final class apply_queue {
                     !($e instanceof \required_capability_exception))) {
                 throw $e;
             }
-            // The failed course part has already rolled back. Stop only if nobody advanced the job since then.
+            // The failed transaction has rolled back. Recheck the cursor under the same queue lock.
             $message = $removed ? get_string('stale', schedule::COMPONENT) : $e->getMessage();
-            schedule::with_write_lock(function () use ($DB, $job, $part, $message): void {
+            $courseconflict = $removed || ($e->module === schedule::COMPONENT && in_array($e->errorcode, [
+                'stale', 'planconflict', 'readiness_no_group', 'readiness_no_sync', 'badsync', 'badmatch',
+                'samebasedates', 'foreignoverride', 'noplans', 'badmembers', 'overlap', 'openattempts', 'badwindow',
+            ], true));
+            schedule::with_write_lock(function () use ($DB, $job, $part, $message, $courseconflict): void {
                 $current = $DB->get_record(self::JOB, ['id' => $job->id, 'status' => self::WAITING]);
                 if ($current && (int) $current->completed + 1 === (int) $part->partnumber) {
-                    self::finish($current, self::FAILED, (int) $part->courseid, $message);
+                    if ($courseconflict) {
+                        self::skip_course($current, $part, $message);
+                    } else {
+                        self::finish($current, self::FAILED, (int) $part->courseid, $message);
+                    }
                 }
             });
             return true;
         }
+    }
+
+    /** Course parts are contiguous in enqueue order. Advance past the remaining parts of this course. */
+    private static function skip_course(\stdClass $job, \stdClass $part, string $message): void {
+        global $DB;
+        $conditions = ['jobid' => $job->id, 'courseid' => $part->courseid];
+        $count = $DB->count_records(self::PART, $conditions);
+        $DB->insert_record(self::SKIP, $conditions + ['parts' => $count, 'reason' => $message]);
+        $DB->delete_records(self::PART, $conditions);
+        $job->completed += $count;
+        $job->timemodified = time();
+        if ((int) $job->completed === (int) $job->total) {
+            $job->status = self::PARTIAL;
+            $job->requester = 0;
+        }
+        $DB->update_record(self::JOB, $job);
     }
 
     /** Stop future course parts while retaining the journal of changes already applied. */

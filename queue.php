@@ -54,6 +54,25 @@ if ($job) {
         echo html_writer::link(new moodle_url('/local/sessionmanager/index.php'), $t('queue_repreview'),
             ['class' => 'btn btn-primary']);
     }
+    $sql = "SELECT sk.*, c.fullname,
+                   (SELECT COUNT(1) FROM {" . schedule::CHANGE . "} ch
+                     WHERE ch.batchid = :batchid AND ch.courseid = sk.courseid) AS changes
+              FROM {" . apply_queue::SKIP . "} sk
+         LEFT JOIN {course} c ON c.id = sk.courseid
+             WHERE sk.jobid = :jobid
+          ORDER BY sk.id";
+    $skips = $DB->get_records_sql($sql, ['batchid' => $job->batchid, 'jobid' => $job->id]);
+    if ($skips) {
+        echo $OUTPUT->heading($t('queue_skipped_courses', count($skips)), 3);
+        $table = new html_table();
+        $table->head = [get_string('course'), $t('queue_skip_reason'), $t('queue_skip_parts'), $t('queue_prior_changes')];
+        foreach ($skips as $skip) {
+            $course = $skip->fullname === null ? '#' . (int) $skip->courseid :
+                html_writer::link(new moodle_url('/course/view.php', ['id' => $skip->courseid]), s($skip->fullname));
+            $table->data[] = [$course, s($skip->reason), (int) $skip->parts, (int) $skip->changes];
+        }
+        echo html_writer::div(html_writer::table($table), 'table-responsive');
+    }
     if ($job->batchid) {
         echo html_writer::div(html_writer::link(new moodle_url($history, ['batch' => $job->batchid]), $t('queue_changes')), 'mt-3');
     }

@@ -100,5 +100,21 @@ function xmldb_local_sessionmanager_upgrade(int $oldversion): bool {
         }
         upgrade_plugin_savepoint(true, 2026122500, 'local', 'sessionmanager');
     }
+    if ($oldversion < 2026122503) {
+        $manager = $DB->get_manager();
+        $table = new xmldb_table('local_sessionmanager_skip');
+        $table->add_field('id', XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL, XMLDB_SEQUENCE);
+        foreach (['jobid', 'courseid', 'parts'] as $name) {
+            $table->add_field($name, XMLDB_TYPE_INTEGER, '10', null, XMLDB_NOTNULL);
+        }
+        $table->add_field('reason', XMLDB_TYPE_TEXT, null, null, XMLDB_NOTNULL);
+        $table->add_key('primary', XMLDB_KEY_PRIMARY, ['id']);
+        $table->add_key('jobfk', XMLDB_KEY_FOREIGN, ['jobid'], 'local_sessionmanager_job', ['id']);
+        $table->add_index('jobcourseuniq', XMLDB_INDEX_UNIQUE, ['jobid', 'courseid']);
+        if (!$manager->table_exists($table)) {
+            $manager->create_table($table);
+        }
+        upgrade_plugin_savepoint(true, 2026122503, 'local', 'sessionmanager');
+    }
     return true;
 }

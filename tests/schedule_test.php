@@ -273,22 +273,28 @@ final class schedule_test extends advanced_testcase {
         $this->assertSame(0, $DB->count_records('quiz_overrides'));
     }
 
-    public function test_queue_stops_after_conflict_and_keeps_completed_course_rollbackable(): void {
+    public function test_queue_skips_conflicting_course_and_continues_in_same_batch(): void {
         global $DB;
-        [$spec, , $quizzes] = $this->fixture(2);
+        [$spec, , $quizzes] = $this->fixture(3);
         $id = apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
         $this->assertTrue(apply_queue::process_next());
         $lastcourse = $spec[1][1];
         $DB->set_field('quiz', 'timeclose', 0, ['id' => $quizzes[$lastcourse][1]->id]);
         $this->assertTrue(apply_queue::process_next());
         $job = $DB->get_record(apply_queue::JOB, ['id' => $id], '*', MUST_EXIST);
-        $this->assertSame(apply_queue::FAILED, $job->status);
-        $this->assertSame(1, (int) $job->completed);
-        $this->assertSame($lastcourse, (int) $job->errorcourse);
-        $this->assertStringContainsString(get_string('conflict_base', schedule::COMPONENT), $job->errormessage);
-        $this->assertStringContainsString($quizzes[$lastcourse][1]->name, $job->errormessage);
+        $this->assertSame(apply_queue::WAITING, $job->status);
+        $this->assertSame(2, (int) $job->completed);
+        $skip = $DB->get_record(apply_queue::SKIP, ['jobid' => $id, 'courseid' => $lastcourse], '*', MUST_EXIST);
+        $this->assertSame(1, (int) $skip->parts);
+        $this->assertStringContainsString(get_string('conflict_base', schedule::COMPONENT), $skip->reason);
+        $this->assertStringContainsString($quizzes[$lastcourse][1]->name, $skip->reason);
+        $this->assertTrue(apply_queue::process_next());
+        $job = $DB->get_record(apply_queue::JOB, ['id' => $id], '*', MUST_EXIST);
+        $this->assertSame(apply_queue::PARTIAL, $job->status);
+        $this->assertSame(3, (int) $job->completed);
+        $this->assertFalse($DB->record_exists(schedule::CHANGE, ['courseid' => $lastcourse, 'batchid' => $job->batchid]));
         $this->assertSame(0, $DB->count_records(apply_queue::PART, ['jobid' => $id]));
-        $this->assertSame(6, $DB->count_records('quiz_overrides'));
+        $this->assertSame(12, $DB->count_records('quiz_overrides'));
         schedule::rollback((int) $job->batchid);
         $this->assertSame(0, $DB->count_records('quiz_overrides'));
     }
@@ -616,9 +622,11 @@ final class schedule_test extends advanced_testcase {
             terms::save($id, ['courses' => [$course => 4052]] + terms::EMPTYDATA);
         }
         $spec[2]['term'] = 4052;
-        apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
+        $jobid = apply_queue::enqueue($spec, schedule::plan(...$spec), 'UTC');
         terms::save($spec[0][0], ['courses' => [$course => 4051]] + terms::EMPTYDATA);
         apply_queue::process_next();
+        $this->assertSame(apply_queue::PARTIAL, $DB->get_field(apply_queue::JOB, 'status', ['id' => $jobid]));
+        $this->assertTrue($DB->record_exists(apply_queue::SKIP, ['jobid' => $jobid, 'courseid' => $course]));
         foreach ($quizzes[$course] as $quiz) {
             $this->assertFalse($DB->record_exists('quiz_overrides', ['quiz' => $quiz->id]));
         }

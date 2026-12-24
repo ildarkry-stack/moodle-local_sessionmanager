@@ -68,6 +68,20 @@
         <INDEX NAME="requesteridx" UNIQUE="false" FIELDS="requester"/>
       </INDEXES>
     </TABLE>
+    <TABLE NAME="local_sessionmanager_skip" COMMENT="Course conflicts in queued schedules">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="jobid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="courseid" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="parts" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false"/>
+        <FIELD NAME="reason" TYPE="text" NOTNULL="true" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="jobfk" TYPE="foreign" FIELDS="jobid" REFTABLE="local_sessionmanager_job" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES><INDEX NAME="jobcourseuniq" UNIQUE="true" FIELDS="jobid,courseid"/></INDEXES>
+    </TABLE>
     <TABLE NAME="local_sessionmanager_part" COMMENT="Unprocessed parts of a confirmed schedule">
       <FIELDS>
         <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
